@@ -1,0 +1,178 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import * as z from "zod/v4";
+import { DesignAnalyzer } from "./analyzer.js";
+import { formatError } from "./errors.js";
+
+const viewportFields = {
+  viewportWidth: z.number().int().min(320).max(3_840).default(1_440).describe("Browser viewport width in CSS pixels."),
+  viewportHeight: z.number().int().min(320).max(3_840).default(900).describe("Browser viewport height in CSS pixels."),
+};
+
+const extractionFields = {
+  maxElements: z.number().int().min(100).max(10_000).default(2_500).describe("Maximum DOM elements to analyze."),
+  maxComponentExamples: z.number().int().min(1).max(10).default(3).describe("Example selectors returned for each component type."),
+  includeHidden: z.boolean().default(false).describe("Include elements hidden by CSS or layout."),
+};
+
+const navigationFields = {
+  timeoutMs: z.number().int().min(1_000).max(120_000).default(30_000).describe("Navigation timeout in milliseconds."),
+  waitUntil: z.enum(["domcontentloaded", "load", "networkidle"]).default("domcontentloaded").describe("Page lifecycle event to await before extraction."),
+  userAgent: z.string().min(1).max(500).optional().describe("Optional browser user-agent override."),
+  allowPrivateNetwork: z.boolean().default(false).describe("Allow localhost and private-network URLs. Enable only for trusted sites."),
+  autoScroll: z.boolean().default(true).describe("Scroll through the page before extraction to trigger lazy-rendered content."),
+  maxScrolls: z.number().int().min(1).max(50).default(20).describe("Maximum viewport-sized scroll steps when autoScroll is enabled."),
+};
+
+function textResult(value: unknown) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
+    structuredContent: { result: value },
+  };
+}
+
+function errorResult(error: unknown) {
+  return {
+    isError: true as const,
+    content: [{ type: "text" as const, text: formatError(error) }],
+  };
+}
+
+export function createServer(analyzer = new DesignAnalyzer()): {
+  server: McpServer;
+  close: () => Promise<void>;
+} {
+  const server = new McpServer({
+    name: "webcopy-design-mcp",
+    version: "0.1.0",
+  });
+
+  server.registerTool(
+    "analyze_site",
+    {
+      title: "Analyze website design",
+      description:
+        "Open a website in Chromium and extract its computed color palette, typography, CSS variables, spacing/radius/shadow primitives, and reusable component families.",
+      inputSchema: {
+        url: z.url().describe("Absolute http:// or https:// URL to analyze."),
+        ...viewportFields,
+        ...extractionFields,
+        ...navigationFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.analyzeSite({
+          url: input.url,
+          timeoutMs: input.timeoutMs,
+          waitUntil: input.waitUntil,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          maxElements: input.maxElements,
+          maxComponentExamples: input.maxComponentExamples,
+          includeHidden: input.includeHidden,
+          userAgent: input.userAgent,
+          allowPrivateNetwork: input.allowPrivateNetwork,
+          autoScroll: input.autoScroll,
+          maxScrolls: input.maxScrolls,
+        });
+        return textResult(result);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "analyze_html",
+    {
+      title: "Analyze HTML and CSS",
+      description:
+        "Render supplied HTML and optional CSS in Chromium, then extract the same design system data as analyze_site. Useful for generated markup, offline pages, and tests.",
+      inputSchema: {
+        html: z.string().min(1).max(5_000_000).describe("HTML document or fragment to render."),
+        css: z.string().max(5_000_000).optional().describe("Optional CSS to inject into the document."),
+        baseUrl: z.url().optional().describe("Optional base URL used to resolve relative assets."),
+        timeoutMs: z.number().int().min(1_000).max(120_000).default(30_000),
+        ...viewportFields,
+        ...extractionFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.analyzeHtml({
+          html: input.html,
+          css: input.css,
+          baseUrl: input.baseUrl,
+          timeoutMs: input.timeoutMs,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          maxElements: input.maxElements,
+          maxComponentExamples: input.maxComponentExamples,
+          includeHidden: input.includeHidden,
+        });
+        return textResult(result);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "inspect_component",
+    {
+      title: "Inspect website component",
+      description:
+        "Inspect elements matching a CSS selector on a live website. Returns bounds, selected computed styles, attributes, pseudo-elements, child structure, and a bounded HTML sample.",
+      inputSchema: {
+        url: z.url().describe("Absolute http:// or https:// URL to inspect."),
+        selector: z.string().min(1).max(1_000).describe("CSS selector for the component, for example '.pricing-card' or 'header nav'."),
+        maxMatches: z.number().int().min(1).max(25).default(5).describe("Maximum matching elements to return in detail."),
+        ...viewportFields,
+        ...navigationFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.inspectComponent({
+          url: input.url,
+          selector: input.selector,
+          maxMatches: input.maxMatches,
+          timeoutMs: input.timeoutMs,
+          waitUntil: input.waitUntil,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          userAgent: input.userAgent,
+          allowPrivateNetwork: input.allowPrivateNetwork,
+          autoScroll: input.autoScroll,
+          maxScrolls: input.maxScrolls,
+        });
+        return textResult(result);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  return {
+    server,
+    close: () => analyzer.close(),
+  };
+}

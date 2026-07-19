@@ -1,0 +1,8 @@
+node_modules
+dist
+coverage
+.npm-cache
+.git
+.DS_Store
+*.log
+tests
