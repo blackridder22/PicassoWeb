@@ -1019,6 +1019,181 @@ export function extractLayoutInPage(options: {
   return { root: built, nodeCount, truncated, warnings };
 }
 
+export interface InteractionTrigger {
+  selector: string;
+  text: string;
+  action: "click" | "hover";
+  reason: string;
+}
+
+export function findInteractionTriggersInPage(input: { maxTriggers: number }): InteractionTrigger[] {
+  const selectorFor = (element: Element): string => {
+    if (element.id) return `#${CSS.escape(element.id)}`;
+    const parts: string[] = [];
+    let current: Element | null = element;
+    while (current && current !== document.documentElement && parts.length < 5) {
+      const cur: Element = current;
+      let part = cur.tagName.toLowerCase();
+      const classes = [...cur.classList].filter((name) => name.length <= 48 && !/[{}[\]]/.test(name)).slice(0, 2);
+      if (classes.length) part += classes.map((name) => `.${CSS.escape(name)}`).join("");
+      else if (cur.parentElement) {
+        const siblings = [...cur.parentElement.children].filter((sibling) => sibling.tagName === cur.tagName);
+        if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(cur) + 1})`;
+      }
+      parts.unshift(part);
+      current = cur.parentElement;
+    }
+    return parts.join(" > ");
+  };
+  const isVisible = (element: Element): boolean => {
+    const style = getComputedStyle(element);
+    return style.display !== "none" && style.visibility !== "hidden" && element.getClientRects().length > 0;
+  };
+
+  const triggers: InteractionTrigger[] = [];
+  const seen = new Set<Element>();
+  const add = (element: Element | null, action: "click" | "hover", reason: string): void => {
+    if (!element || seen.has(element) || !isVisible(element)) return;
+    // Plain links navigate away instead of revealing UI — skip them unless they are
+    // marked as toggles.
+    if (action === "click" && element.tagName === "A") {
+      const href = element.getAttribute("href") ?? "";
+      const isToggle =
+        element.hasAttribute("aria-expanded") ||
+        element.hasAttribute("aria-haspopup") ||
+        element.hasAttribute("data-bs-toggle") ||
+        element.hasAttribute("data-toggle");
+      if (href && href !== "#" && !href.startsWith("#") && !href.startsWith("javascript:") && !isToggle) return;
+    }
+    seen.add(element);
+    const text = (element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 60) || (element.getAttribute("aria-label") ?? "").slice(0, 60);
+    triggers.push({ selector: selectorFor(element), text, action, reason });
+  };
+  const query = (selector: string): Element[] => {
+    try {
+      return Array.from(document.querySelectorAll(selector));
+    } catch {
+      return [];
+    }
+  };
+
+  for (const element of query('.navbar-toggler, [class*="hamburger"], [class*="burger"], [class*="menu-toggle"], [class*="nav-toggle"], button[aria-label*="menu" i], button[aria-label*="navigation" i]')) {
+    add(element, "click", "menu toggle");
+  }
+  for (const element of query('button[aria-expanded="false"], a[aria-expanded="false"], [role="button"][aria-expanded="false"]')) {
+    add(element, "click", "collapsed aria-expanded toggle");
+  }
+  for (const element of query("[data-bs-toggle], [data-toggle]")) {
+    const kind = element.getAttribute("data-bs-toggle") ?? element.getAttribute("data-toggle") ?? "";
+    if (["tooltip", "popover"].includes(kind)) continue;
+    add(element, "click", `data-toggle: ${kind}`);
+  }
+  for (const element of query('[aria-haspopup="true"], [aria-haspopup="menu"], [aria-haspopup="dialog"], [aria-haspopup="listbox"]')) {
+    add(element, "click", "aria-haspopup");
+  }
+  // Nav items whose submenu exists but is hidden are usually hover-driven dropdowns.
+  for (const item of query("nav li, header li, [role='menubar'] > *")) {
+    const submenu = item.querySelector("ul, [class*='dropdown'], [class*='submenu'], [class*='mega']");
+    if (submenu && !isVisible(submenu)) add(item.querySelector("a, button") ?? item, "hover", "nav item with hidden submenu");
+  }
+  for (const element of query("details:not([open]) > summary")) add(element, "click", "closed <details>");
+  for (const element of query('[role="tab"][aria-selected="false"]')) add(element, "click", "inactive tab");
+
+  return triggers.slice(0, input.maxTriggers);
+}
+
+export function markVisibilityBaselineInPage(): number {
+  const isVisible = (element: Element): boolean => {
+    const style = getComputedStyle(element);
+    return style.display !== "none" && style.visibility !== "hidden" && element.getClientRects().length > 0;
+  };
+  let count = 0;
+  for (const element of Array.from(document.querySelectorAll("*"))) {
+    (element as HTMLElement & { __picassoSeen?: boolean }).__picassoSeen = isVisible(element);
+    count += 1;
+  }
+  return count;
+}
+
+export interface RevealedElement {
+  selector: string;
+  tag: string;
+  role?: string;
+  classes: string[];
+  bounds: { x: number; y: number; width: number; height: number };
+  position: string;
+  zIndex: string;
+  backgroundColor: string;
+  text: string;
+  htmlSample: string;
+}
+
+export function collectRevealedInPage(input: { maxRevealed: number; maxHtmlBytes: number }): RevealedElement[] {
+  const selectorFor = (element: Element): string => {
+    if (element.id) return `#${CSS.escape(element.id)}`;
+    const parts: string[] = [];
+    let current: Element | null = element;
+    while (current && current !== document.documentElement && parts.length < 5) {
+      const cur: Element = current;
+      let part = cur.tagName.toLowerCase();
+      const classes = [...cur.classList].filter((name) => name.length <= 48 && !/[{}[\]]/.test(name)).slice(0, 2);
+      if (classes.length) part += classes.map((name) => `.${CSS.escape(name)}`).join("");
+      else if (cur.parentElement) {
+        const siblings = [...cur.parentElement.children].filter((sibling) => sibling.tagName === cur.tagName);
+        if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(cur) + 1})`;
+      }
+      parts.unshift(part);
+      current = cur.parentElement;
+    }
+    return parts.join(" > ");
+  };
+  const isVisible = (element: Element): boolean => {
+    const style = getComputedStyle(element);
+    return style.display !== "none" && style.visibility !== "hidden" && element.getClientRects().length > 0;
+  };
+
+  // Newly-created nodes have no baseline flag (undefined) — they count as revealed too.
+  const candidates = Array.from(document.querySelectorAll("*")).filter((element) => {
+    const flagged = (element as HTMLElement & { __picassoSeen?: boolean }).__picassoSeen;
+    if (flagged === true) return false;
+    if (!isVisible(element)) return false;
+    const rect = element.getBoundingClientRect();
+    return rect.width * rect.height >= 100;
+  });
+  const candidateSet = new Set(candidates);
+  const roots = candidates.filter((element) => {
+    let parent = element.parentElement;
+    while (parent) {
+      if (candidateSet.has(parent)) return false;
+      parent = parent.parentElement;
+    }
+    return true;
+  });
+
+  return roots.slice(0, input.maxRevealed).map((element) => {
+    const style = getComputedStyle(element);
+    const rect = element.getBoundingClientRect();
+    const role = element.getAttribute("role") ?? undefined;
+    return {
+      selector: selectorFor(element),
+      tag: element.tagName.toLowerCase(),
+      ...(role ? { role } : {}),
+      classes: [...element.classList].slice(0, 6),
+      bounds: {
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      },
+      position: style.position,
+      zIndex: style.zIndex,
+      backgroundColor: style.backgroundColor,
+      text: (element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 300),
+      htmlSample: element.outerHTML.slice(0, input.maxHtmlBytes),
+    };
+  });
+}
+
 export function extractMediaQueriesInPage(): {
   queries: Array<{ condition: string; ruleCount: number; sampleSelectors: string[] }>;
   inaccessibleSheets: number;

@@ -27,11 +27,16 @@ JavaScript-rendered pages are supported. By default, the analyzer also scrolls t
 | `extract_animations` | Extract `@keyframes`, per-element `animation`/`transition` settings, detected animation libraries (GSAP, Framer Motion, AOS, Lottie, CSS scroll-driven), and scroll-triggered reveal effects captured by diffing styles before and after scrolling. |
 | `extract_layout` | Return a simplified DOM tree with only layout-relevant computed styles per node (flex/grid, sizing, spacing, positioning) and section labels — how the page is structured, not just its tokens. |
 | `clone_section` | Return a self-contained copy of one section: cleaned HTML (scripts/handlers stripped, inline SVG preserved, media URLs absolutized), scoped CSS matching that subtree plus the `@keyframes`/`@font-face`/`:root` CSS variables it depends on, its assets, and a screenshot. With `outputDir`, assets are downloaded and URLs rewritten to relative paths so the snippet renders standalone. |
+| `capture_interactions` | Find and operate interactive triggers (hamburger menus, dropdowns, modals, tabs, accordions), then capture what they reveal: selectors, bounds, HTML samples, and screenshots taken while the UI is open. Surfaces the parts of a design that never appear in a static extraction. |
 | `extract_responsive` | Extract how the site adapts across screen sizes: breakpoints derived from `@media` rules, a summary of each media query (condition, rule count, sample selectors), and a layout tree captured at each requested viewport width — with an optional screenshot per width. |
 | `create_replication_kit` | One-shot capture of everything, written to a folder: desktop + mobile screenshots, `assets/` with manifest, `design.json`, `layout.json` (desktop + mobile trees), `animations.json`, and a `REPLICATE.md` guide. Loads the page once, so it is much faster than calling the individual tools separately. |
 | `compare_replica` | The verification loop: screenshot the original and a replica (local file or URL) at the same viewport with animations frozen, pixel-diff them, and return a match percentage, the worst-matching regions with coordinates, and a visual diff image. Build → compare → fix the worst regions → repeat until it matches. |
 
-All tools return JSON text and MCP structured content. `capture_screenshot`, `clone_section`, `create_replication_kit`, and `compare_replica` additionally return an image content block (screenshot or visual diff).
+All tools return JSON text and MCP structured content. `capture_screenshot`, `clone_section`, `create_replication_kit`, `compare_replica`, and `capture_interactions` additionally return image content blocks (screenshots or visual diffs).
+
+### Session reuse
+
+Read-style tools (`analyze_site`, `inspect_component`, `capture_screenshot`, `extract_assets`, `extract_animations`, `extract_layout`, `clone_section`) share a small cache of loaded pages keyed by URL + viewport. Consecutive calls against the same page skip the full navigation — typically 2–5s saved per call — and note the reuse in `warnings`. Sessions expire after 2 minutes; tools that mutate page state (`extract_responsive`, `create_replication_kit`, `compare_replica`, `capture_interactions`) always load fresh.
 
 ### Tools that write files
 
@@ -158,7 +163,15 @@ npm test
 npm run build
 ```
 
-The browser integration test runs when `CHROME_EXECUTABLE_PATH` is set. The remaining tests validate CSS token extraction, URL safeguards, and the exposed MCP contract without requiring a browser.
+The browser integration test runs when `CHROME_EXECUTABLE_PATH` is set. The remaining tests validate CSS token extraction, URL safeguards, session caching, and the exposed MCP contract without requiring a browser.
+
+For a full end-to-end smoke test of the built server over real stdio (tool listing, extraction, session-cache speedup, interaction capture):
+
+```bash
+npm run build
+node scripts/cold-test.mjs            # defaults to https://getbootstrap.com/
+node scripts/cold-test.mjs https://your-target.example
+```
 
 ## Practical limitations
 

@@ -53,7 +53,7 @@ export function createServer(analyzer = new DesignAnalyzer()): {
 } {
   const server = new McpServer({
     name: "picassoweb-mcp",
-    version: "0.7.0",
+    version: "0.8.0",
   });
 
   server.registerTool(
@@ -388,6 +388,54 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           return imageResult(rest, [screenshot]);
         }
         return textResult(result);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "capture_interactions",
+    {
+      title: "Capture hidden interactive UI",
+      description:
+        "Find and operate interactive triggers (hamburger menus, dropdowns, modals, tabs, accordions), then capture what they reveal: the revealed elements' selectors, bounds, HTML samples, and screenshots taken while the UI is open. Surfaces the parts of a design that never appear in a static extraction.",
+      inputSchema: {
+        url: z.url().describe("Absolute http:// or https:// URL to explore."),
+        maxTriggers: z.number().int().min(1).max(20).default(8).describe("Maximum interactive triggers to operate."),
+        outputDir: z.string().min(1).max(1_000).optional().describe("Absolute directory to save per-interaction screenshots into."),
+        maxInlineScreenshots: z.number().int().min(0).max(6).default(3).describe("How many revealed-UI screenshots to return inline as images."),
+        settleMs: z.number().int().min(100).max(3_000).default(500).describe("Wait after each trigger for the revealed UI to settle."),
+        ...viewportFields,
+        ...navigationFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.captureInteractions({
+          url: input.url,
+          maxTriggers: input.maxTriggers,
+          outputDir: input.outputDir,
+          maxInlineScreenshots: input.maxInlineScreenshots,
+          settleMs: input.settleMs,
+          timeoutMs: input.timeoutMs,
+          waitUntil: input.waitUntil,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          userAgent: input.userAgent,
+          allowPrivateNetwork: input.allowPrivateNetwork,
+          autoScroll: input.autoScroll,
+          maxScrolls: input.maxScrolls,
+        });
+        const inlineImages = result.interactions
+          .map((interaction) => interaction.screenshot)
+          .filter((shot): shot is { mimeType: string; data: string } => Boolean(shot));
+        const sanitized = {
+          ...result,
+          interactions: result.interactions.map(({ screenshot, ...rest }) => ({ ...rest, hasInlineScreenshot: Boolean(screenshot) })),
+        };
+        return inlineImages.length ? imageResult(sanitized, inlineImages) : textResult(sanitized);
       } catch (error) {
         return errorResult(error);
       }

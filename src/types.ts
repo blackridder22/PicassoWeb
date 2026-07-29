@@ -229,6 +229,29 @@ export interface LayoutExtraction {
   warnings: string[];
 }
 
+export interface InteractionCapture {
+  metadata: ToolMetadata;
+  triggersFound: number;
+  interactions: Array<{
+    trigger: { selector: string; text: string; action: "click" | "hover"; reason: string };
+    revealed: Array<{
+      selector: string;
+      tag: string;
+      role?: string;
+      classes: string[];
+      bounds: { x: number; y: number; width: number; height: number };
+      position: string;
+      zIndex: string;
+      backgroundColor: string;
+      text: string;
+      htmlSample: string;
+    }>;
+    screenshotPath?: string;
+    screenshot?: { mimeType: string; data: string };
+  }>;
+  warnings: string[];
+}
+
 export interface ResponsiveExtraction {
   metadata: ToolMetadata;
   breakpoints: number[];

@@ -10,16 +10,20 @@ import { UserFacingError } from "./errors.js";
 import { buildReplicateMd, summarizeKit, type KitData } from "./kit.js";
 import { assertUrlAllowed } from "./network.js";
 import {
+  collectRevealedInPage,
   collectSectionInPage,
   extractAnimationsInPage,
   extractAssetsInPage,
   extractLayoutInPage,
   extractMediaQueriesInPage,
   extractSiteInPage,
+  findInteractionTriggersInPage,
   inspectComponentInPage,
+  markVisibilityBaselineInPage,
   type PageDesignSnapshot,
 } from "./page-extractors.js";
 import { extractMediaConditionsFromCss, mergeMediaQueries, parseBreakpoints } from "./responsive.js";
+import { PageSessionCache } from "./session.js";
 import type {
   AnalyzeOptions,
   AnimationExtraction,
@@ -27,6 +31,7 @@ import type {
   AssetRef,
   CompareResult,
   ComponentInspection,
+  InteractionCapture,
   LayoutExtraction,
   ReplicationKit,
   ResponsiveExtraction,
@@ -122,6 +127,13 @@ export interface ResponsiveOptions extends RemoteNavOptions {
   maxHeightPx: number;
 }
 
+export interface InteractionCaptureOptions extends RemoteNavOptions {
+  maxTriggers: number;
+  outputDir?: string | undefined;
+  maxInlineScreenshots: number;
+  settleMs: number;
+}
+
 export interface CompareOptions {
   originalUrl: string;
   replicaUrl?: string | undefined;
@@ -209,12 +221,48 @@ async function buildAnalysis(
 }
 
 export class DesignAnalyzer {
-  constructor(private readonly browsers = new BrowserManager()) {}
+  private readonly sessions: PageSessionCache<RemoteNavOptions>;
+
+  constructor(private readonly browsers = new BrowserManager()) {
+    this.sessions = new PageSessionCache<RemoteNavOptions>((request) => loadRemotePage(this.browsers, request));
+  }
+
+  /**
+   * Run `fn` against a possibly-cached page session for this URL/viewport. Errors mark
+   * the session dirty (closed) since the page state is unknown afterwards.
+   */
+  private async withSession<T>(
+    options: RemoteNavOptions,
+    fn: (loaded: LoadedPage, cacheNote: string | null) => Promise<T>,
+  ): Promise<T> {
+    const acquired = await this.sessions.acquire(options);
+    let dirty = false;
+    try {
+      const cacheNote = acquired.fromCache
+        ? `Reused a cached browser session for this URL (loaded ${Math.round(acquired.ageMs / 1000)}s ago).`
+        : null;
+      return await fn(acquired.loaded, cacheNote);
+    } catch (error) {
+      dirty = true;
+      throw error;
+    } finally {
+      await acquired.release(dirty);
+    }
+  }
 
   async analyzeSite(options: RemoteSourceOptions): Promise<SiteAnalysis> {
-    const loaded = await loadRemotePage(this.browsers, options);
-    if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
-    return buildAnalysis(loaded, options, options.viewport);
+    return this.withSession(options, async (loaded, cacheNote) => {
+      if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
+      await waitForFonts(loaded.page);
+      const snapshot = await loaded.page.evaluate(extractSiteInPage, {
+        maxElements: options.maxElements,
+        maxComponentExamples: options.maxComponentExamples,
+        includeHidden: options.includeHidden,
+      });
+      const analysis = composeAnalysis(loaded, snapshot, options.viewport);
+      if (cacheNote) analysis.warnings.push(cacheNote);
+      return analysis;
+    });
   }
 
   async analyzeHtml(options: HtmlSourceOptions): Promise<SiteAnalysis> {
@@ -223,8 +271,7 @@ export class DesignAnalyzer {
   }
 
   async inspectComponent(options: InspectRemoteOptions): Promise<ComponentInspection> {
-    const loaded = await loadRemotePage(this.browsers, options);
-    try {
+    return this.withSession(options, async (loaded, cacheNote) => {
       if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
       await waitForFonts(loaded.page);
       const pageResult = await loaded.page.evaluate(inspectComponentInPage, {
@@ -246,6 +293,7 @@ export class DesignAnalyzer {
         return enriched;
       });
 
+      if (cacheNote) warnings.push(cacheNote);
       return {
         metadata: toMetadata(loaded, await loaded.page.title()),
         selector: pageResult.selector,
@@ -253,18 +301,16 @@ export class DesignAnalyzer {
         elements,
         warnings,
       };
-    } finally {
-      await loaded.context.close();
-    }
+    });
   }
 
   async captureScreenshot(options: ScreenshotOptions): Promise<ScreenshotResult> {
-    const loaded = await loadRemotePage(this.browsers, options);
-    try {
+    return this.withSession(options, async (loaded, cacheNote) => {
       if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
       await waitForFonts(loaded.page);
       await loaded.page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
       const warnings = [...loaded.warnings];
+      if (cacheNote) warnings.push(cacheNote);
       let buffer: Buffer;
       let mimeType = "image/jpeg";
 
@@ -309,14 +355,11 @@ export class DesignAnalyzer {
         ...(options.selector ? { selector: options.selector } : {}),
         warnings,
       };
-    } finally {
-      await loaded.context.close();
-    }
+    });
   }
 
   async extractAssets(options: AssetOptions): Promise<AssetExtraction> {
-    const loaded = await loadRemotePage(this.browsers, options);
-    try {
+    return this.withSession(options, async (loaded, cacheNote) => {
       if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
       await waitForFonts(loaded.page);
       const snapshot = await loaded.page.evaluate(extractAssetsInPage, {
@@ -349,16 +392,13 @@ export class DesignAnalyzer {
         assets: download.manifest,
         inlineSvgs: download.inlineSvgs,
         skipped: download.skipped,
-        warnings: [...loaded.warnings, ...snapshot.warnings, ...download.warnings],
+        warnings: [...loaded.warnings, ...snapshot.warnings, ...download.warnings, ...(cacheNote ? [cacheNote] : [])],
       };
-    } finally {
-      await loaded.context.close();
-    }
+    });
   }
 
   async extractAnimations(options: AnimationOptions): Promise<AnimationExtraction> {
-    const loaded = await loadRemotePage(this.browsers, options);
-    try {
+    return this.withSession(options, async (loaded, cacheNote) => {
       await waitForFonts(loaded.page);
       const snapshot = await loaded.page.evaluate(extractAnimationsInPage, {
         maxElements: options.maxElements,
@@ -376,16 +416,13 @@ export class DesignAnalyzer {
         animatedElements: snapshot.animatedElements,
         scrollReveals: snapshot.scrollReveals,
         libraries: snapshot.libraries,
-        warnings: [...loaded.warnings, ...snapshot.warnings],
+        warnings: [...loaded.warnings, ...snapshot.warnings, ...(cacheNote ? [cacheNote] : [])],
       };
-    } finally {
-      await loaded.context.close();
-    }
+    });
   }
 
   async extractLayout(options: LayoutOptions): Promise<LayoutExtraction> {
-    const loaded = await loadRemotePage(this.browsers, options);
-    try {
+    return this.withSession(options, async (loaded, cacheNote) => {
       if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
       await waitForFonts(loaded.page);
       const snapshot = await loaded.page.evaluate(extractLayoutInPage, {
@@ -398,20 +435,17 @@ export class DesignAnalyzer {
         root: snapshot.root,
         nodeCount: snapshot.nodeCount,
         truncated: snapshot.truncated,
-        warnings: [...loaded.warnings, ...snapshot.warnings],
+        warnings: [...loaded.warnings, ...snapshot.warnings, ...(cacheNote ? [cacheNote] : [])],
       };
-    } finally {
-      await loaded.context.close();
-    }
+    });
   }
 
   async cloneSection(options: CloneOptions): Promise<SectionClone> {
-    const loaded = await loadRemotePage(this.browsers, options);
-    try {
+    return this.withSession(options, async (loaded, cacheNote) => {
       if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
       await waitForFonts(loaded.page);
       const snapshot = await loaded.page.evaluate(collectSectionInPage, { selector: options.selector });
-      const warnings = [...loaded.warnings, ...snapshot.warnings];
+      const warnings = [...loaded.warnings, ...snapshot.warnings, ...(cacheNote ? [cacheNote] : [])];
       let { html, css } = snapshot;
       if (snapshot.found) {
         const rootBlock = buildRootVariableBlock(css, snapshot.customProperties);
@@ -459,11 +493,12 @@ export class DesignAnalyzer {
         ...(screenshot ? { screenshot } : {}),
         warnings,
       };
-    } finally {
-      await loaded.context.close();
-    }
+    });
   }
 
+  // extractResponsive, createReplicationKit, compareReplica, and captureInteractions
+  // deliberately bypass the session cache: they resize the viewport, freeze animations,
+  // or click through the page, leaving state unfit for reuse.
   async extractResponsive(options: ResponsiveOptions): Promise<ResponsiveExtraction> {
     const loaded = await loadRemotePage(this.browsers, options);
     try {
@@ -526,6 +561,87 @@ export class DesignAnalyzer {
         breakpoints,
         mediaQueries: mediaQueries.slice(0, 100),
         viewports,
+        warnings,
+      };
+    } finally {
+      await loaded.context.close();
+    }
+  }
+
+  async captureInteractions(options: InteractionCaptureOptions): Promise<InteractionCapture> {
+    const loaded = await loadRemotePage(this.browsers, options);
+    try {
+      const warnings = [...loaded.warnings];
+      if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
+      await waitForFonts(loaded.page);
+      await loaded.page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
+
+      const triggers = await loaded.page.evaluate(findInteractionTriggersInPage, { maxTriggers: options.maxTriggers });
+      let screenshotsDir: string | undefined;
+      if (options.outputDir) {
+        screenshotsDir = path.resolve(options.outputDir);
+        await mkdir(screenshotsDir, { recursive: true });
+      }
+
+      const interactions: InteractionCapture["interactions"] = [];
+      let inlineScreenshots = 0;
+      for (const [index, trigger] of triggers.entries()) {
+        try {
+          await loaded.page.evaluate(markVisibilityBaselineInPage);
+          const locator = loaded.page.locator(trigger.selector).first();
+          if (trigger.action === "hover") {
+            await locator.hover({ timeout: 3_000 });
+          } else {
+            await locator.click({ timeout: 3_000 });
+          }
+          await loaded.page.waitForTimeout(options.settleMs);
+
+          if (loaded.page.url() !== loaded.finalUrl) {
+            warnings.push(`Trigger "${trigger.selector}" navigated away; went back without capturing.`);
+            await loaded.page.goBack({ timeout: options.timeoutMs, waitUntil: "domcontentloaded" }).catch(() => undefined);
+            await loaded.page.waitForTimeout(300);
+            continue;
+          }
+
+          const revealed = await loaded.page.evaluate(collectRevealedInPage, { maxRevealed: 8, maxHtmlBytes: 8_000 });
+          if (revealed.length) {
+            const entry: InteractionCapture["interactions"][number] = { trigger, revealed };
+            // Screenshot the largest revealed root while it is still open.
+            const target = [...revealed].sort((a, b) => b.bounds.width * b.bounds.height - a.bounds.width * a.bounds.height)[0]!;
+            const shot = await loaded.page
+              .locator(target.selector)
+              .first()
+              .screenshot({ type: "png", timeout: 3_000 })
+              .catch(() => null);
+            if (shot) {
+              if (screenshotsDir) {
+                const file = path.join(screenshotsDir, `interaction-${index + 1}.png`);
+                await writeFile(file, shot);
+                entry.screenshotPath = file;
+              }
+              if (inlineScreenshots < options.maxInlineScreenshots) {
+                entry.screenshot = { mimeType: "image/png", data: shot.toString("base64") };
+                inlineScreenshots += 1;
+              }
+            }
+            interactions.push(entry);
+          }
+
+          // Dismiss: toggle back if the trigger reports expanded, then Escape + park the mouse.
+          const expanded = await locator.getAttribute("aria-expanded").catch(() => null);
+          if (expanded === "true") await locator.click({ timeout: 2_000 }).catch(() => undefined);
+          await loaded.page.keyboard.press("Escape").catch(() => undefined);
+          await loaded.page.mouse.move(2, 2).catch(() => undefined);
+          await loaded.page.waitForTimeout(150);
+        } catch (error) {
+          warnings.push(`Trigger "${trigger.selector}" failed: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
+        }
+      }
+
+      return {
+        metadata: toMetadata(loaded, await loaded.page.title()),
+        triggersFound: triggers.length,
+        interactions,
         warnings,
       };
     } finally {
@@ -748,6 +864,7 @@ export class DesignAnalyzer {
   }
 
   async close(): Promise<void> {
+    await this.sessions.closeAll();
     await this.browsers.close();
   }
 }
