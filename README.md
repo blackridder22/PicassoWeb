@@ -27,6 +27,7 @@ JavaScript-rendered pages are supported. By default, the analyzer also scrolls t
 | `extract_animations` | Extract `@keyframes`, per-element `animation`/`transition` settings, detected animation libraries (GSAP, Framer Motion, AOS, Lottie, CSS scroll-driven), and scroll-triggered reveal effects captured by diffing styles before and after scrolling. |
 | `extract_layout` | Return a simplified DOM tree with only layout-relevant computed styles per node (flex/grid, sizing, spacing, positioning) and section labels — how the page is structured, not just its tokens. |
 | `clone_section` | Return a self-contained copy of one section: cleaned HTML (scripts/handlers stripped, inline SVG preserved, media URLs absolutized), scoped CSS matching that subtree plus the `@keyframes`/`@font-face`/`:root` CSS variables it depends on, its assets, and a screenshot. With `outputDir`, assets are downloaded and URLs rewritten to relative paths so the snippet renders standalone. |
+| `extract_responsive` | Extract how the site adapts across screen sizes: breakpoints derived from `@media` rules, a summary of each media query (condition, rule count, sample selectors), and a layout tree captured at each requested viewport width — with an optional screenshot per width. |
 | `create_replication_kit` | One-shot capture of everything, written to a folder: desktop + mobile screenshots, `assets/` with manifest, `design.json`, `layout.json` (desktop + mobile trees), `animations.json`, and a `REPLICATE.md` guide. Loads the page once, so it is much faster than calling the individual tools separately. |
 | `compare_replica` | The verification loop: screenshot the original and a replica (local file or URL) at the same viewport with animations frozen, pixel-diff them, and return a match percentage, the worst-matching regions with coordinates, and a visual diff image. Build → compare → fix the worst regions → repeat until it matches. |
 
@@ -34,7 +35,7 @@ All tools return JSON text and MCP structured content. `capture_screenshot`, `cl
 
 ### Tools that write files
 
-`extract_assets`, `create_replication_kit`, `clone_section` (with `outputDir`), and `capture_screenshot` (with `outputPath`) write to the local filesystem, so they are not marked read-only. Every downloaded asset URL is re-checked against the same SSRF guard as the initial navigation.
+`extract_assets`, `create_replication_kit`, `clone_section` (with `outputDir`), `extract_responsive` (with `outputDir`), and `capture_screenshot` (with `outputPath`) write to the local filesystem, so they are not marked read-only. Every downloaded asset URL is re-checked against the same SSRF guard as the initial navigation.
 
 ## Install
 

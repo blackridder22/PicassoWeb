@@ -229,6 +229,19 @@ export interface LayoutExtraction {
   warnings: string[];
 }
 
+export interface ResponsiveExtraction {
+  metadata: ToolMetadata;
+  breakpoints: number[];
+  mediaQueries: Array<{ condition: string; ruleCount: number; sampleSelectors: string[] }>;
+  viewports: Array<{
+    width: number;
+    pageHeight: number;
+    layout: LayoutNode | null;
+    screenshotPath?: string;
+  }>;
+  warnings: string[];
+}
+
 export interface CompareResult {
   metadata: {
     originalUrl: string;

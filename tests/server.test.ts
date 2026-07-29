@@ -32,6 +32,7 @@ describe("MCP contract", () => {
       "extract_animations",
       "extract_layout",
       "clone_section",
+      "extract_responsive",
       "compare_replica",
       "create_replication_kit",
     ]);
@@ -42,7 +43,7 @@ describe("MCP contract", () => {
     for (const name of ["analyze_site", "analyze_html", "inspect_component", "extract_animations", "extract_layout", "compare_replica"]) {
       expect(byName.get(name)?.annotations?.readOnlyHint).toBe(true);
     }
-    for (const name of ["capture_screenshot", "extract_assets", "clone_section", "create_replication_kit"]) {
+    for (const name of ["capture_screenshot", "extract_assets", "clone_section", "create_replication_kit", "extract_responsive"]) {
       expect(byName.get(name)?.annotations?.readOnlyHint).toBe(false);
     }
   });

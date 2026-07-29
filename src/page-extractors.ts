@@ -1019,6 +1019,60 @@ export function extractLayoutInPage(options: {
   return { root: built, nodeCount, truncated, warnings };
 }
 
+export function extractMediaQueriesInPage(): {
+  queries: Array<{ condition: string; ruleCount: number; sampleSelectors: string[] }>;
+  inaccessibleSheets: number;
+} {
+  const byCondition = new Map<string, { condition: string; ruleCount: number; sampleSelectors: string[] }>();
+  let inaccessibleSheets = 0;
+
+  const countRules = (rules: CSSRuleList, entry: { ruleCount: number; sampleSelectors: string[] }): void => {
+    for (const rule of Array.from(rules)) {
+      if (rule.constructor.name === "CSSStyleRule") {
+        entry.ruleCount += 1;
+        if (entry.sampleSelectors.length < 5) entry.sampleSelectors.push((rule as CSSStyleRule).selectorText.slice(0, 120));
+      } else if ("cssRules" in rule) {
+        try {
+          countRules((rule as CSSGroupingRule).cssRules, entry);
+        } catch {
+          // Ignore inaccessible nested rules.
+        }
+      }
+    }
+  };
+
+  const visit = (rules: CSSRuleList): void => {
+    for (const rule of Array.from(rules)) {
+      if (rule.constructor.name === "CSSMediaRule") {
+        const media = rule as CSSMediaRule;
+        const condition = media.conditionText.replace(/\s+/g, " ").trim();
+        const entry = byCondition.get(condition) ?? { condition, ruleCount: 0, sampleSelectors: [] };
+        try {
+          countRules(media.cssRules, entry);
+        } catch {
+          // Ignore inaccessible nested rules.
+        }
+        byCondition.set(condition, entry);
+      } else if ("cssRules" in rule) {
+        try {
+          visit((rule as CSSGroupingRule).cssRules);
+        } catch {
+          // Ignore inaccessible nested rules.
+        }
+      }
+    }
+  };
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      visit(sheet.cssRules);
+    } catch {
+      inaccessibleSheets += 1;
+    }
+  }
+
+  return { queries: [...byCondition.values()], inaccessibleSheets };
+}
+
 export interface SectionSnapshot {
   found: boolean;
   html: string;
@@ -1143,13 +1197,13 @@ export function collectSectionInPage(input: { selector: string }): SectionSnapsh
     }
     return false;
   };
-  const visit = (rules: CSSRuleList): void => {
+  const visit = (rules: CSSRuleList, out: string[]): void => {
     for (const rule of Array.from(rules)) {
       const name = rule.constructor.name;
       if (name === "CSSStyleRule") {
         const styleRule = rule as CSSStyleRule;
         if (matchesSubtree(styleRule.selectorText)) {
-          cssParts.push(styleRule.cssText);
+          out.push(styleRule.cssText);
           const animation = styleRule.style.animationName || styleRule.style.getPropertyValue("animation-name");
           for (const part of animation.split(",")) {
             const trimmed = part.trim();
@@ -1159,10 +1213,24 @@ export function collectSectionInPage(input: { selector: string }): SectionSnapsh
       } else if (name === "CSSKeyframesRule") {
         keyframeNames.add((rule as CSSKeyframesRule).name);
       } else if (name === "CSSFontFaceRule") {
-        cssParts.push(rule.cssText);
+        out.push(rule.cssText);
+      } else if (name === "CSSMediaRule" || name === "CSSSupportsRule") {
+        // Keep the conditional wrapper: flattening these rules would apply
+        // mobile-only or feature-gated styles unconditionally in the clone.
+        const inner: string[] = [];
+        try {
+          visit((rule as CSSGroupingRule).cssRules, inner);
+        } catch {
+          inaccessible += 1;
+        }
+        if (inner.length) {
+          const atKeyword = name === "CSSMediaRule" ? "@media" : "@supports";
+          const condition = (rule as CSSMediaRule | CSSSupportsRule).conditionText;
+          out.push(`${atKeyword} ${condition} {\n${inner.join("\n")}\n}`);
+        }
       } else if ("cssRules" in rule) {
         try {
-          visit((rule as CSSGroupingRule).cssRules);
+          visit((rule as CSSGroupingRule).cssRules, out);
         } catch {
           inaccessible += 1;
         }
@@ -1171,7 +1239,7 @@ export function collectSectionInPage(input: { selector: string }): SectionSnapsh
   };
   for (const sheet of Array.from(document.styleSheets)) {
     try {
-      visit(sheet.cssRules);
+      visit(sheet.cssRules, cssParts);
     } catch {
       inaccessible += 1;
     }

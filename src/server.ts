@@ -53,7 +53,7 @@ export function createServer(analyzer = new DesignAnalyzer()): {
 } {
   const server = new McpServer({
     name: "picassoweb-mcp",
-    version: "0.6.0",
+    version: "0.7.0",
   });
 
   server.registerTool(
@@ -387,6 +387,54 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           const { screenshot, ...rest } = result;
           return imageResult(rest, [screenshot]);
         }
+        return textResult(result);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "extract_responsive",
+    {
+      title: "Extract responsive behavior",
+      description:
+        "Extract how a website adapts across screen sizes: its breakpoints derived from @media rules, a summary of each media query (condition, rule count, sample selectors), and a layout tree captured at each requested viewport width. With outputDir, also saves a screenshot per width.",
+      inputSchema: {
+        url: z.url().describe("Absolute http:// or https:// URL to analyze."),
+        widths: z
+          .array(z.number().int().min(320).max(3_840))
+          .min(1)
+          .max(6)
+          .default([390, 768, 1280])
+          .describe("Viewport widths to capture layout at."),
+        outputDir: z.string().min(1).max(1_000).optional().describe("Absolute directory to save per-width screenshots into."),
+        maxDepth: z.number().int().min(1).max(20).default(6).describe("Maximum layout-tree depth per viewport."),
+        maxNodes: z.number().int().min(10).max(4_000).default(250).describe("Maximum layout nodes per viewport."),
+        maxHeightPx: z.number().int().min(1_000).max(20_000).default(8_000).describe("Screenshots taller than this are clipped."),
+        ...viewportFields,
+        ...navigationFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.extractResponsive({
+          url: input.url,
+          widths: input.widths,
+          outputDir: input.outputDir,
+          maxDepth: input.maxDepth,
+          maxNodes: input.maxNodes,
+          maxHeightPx: input.maxHeightPx,
+          timeoutMs: input.timeoutMs,
+          waitUntil: input.waitUntil,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          userAgent: input.userAgent,
+          allowPrivateNetwork: input.allowPrivateNetwork,
+          autoScroll: input.autoScroll,
+          maxScrolls: input.maxScrolls,
+        });
         return textResult(result);
       } catch (error) {
         return errorResult(error);

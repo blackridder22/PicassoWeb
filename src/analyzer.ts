@@ -14,10 +14,12 @@ import {
   extractAnimationsInPage,
   extractAssetsInPage,
   extractLayoutInPage,
+  extractMediaQueriesInPage,
   extractSiteInPage,
   inspectComponentInPage,
   type PageDesignSnapshot,
 } from "./page-extractors.js";
+import { extractMediaConditionsFromCss, mergeMediaQueries, parseBreakpoints } from "./responsive.js";
 import type {
   AnalyzeOptions,
   AnimationExtraction,
@@ -27,6 +29,7 @@ import type {
   ComponentInspection,
   LayoutExtraction,
   ReplicationKit,
+  ResponsiveExtraction,
   ScreenshotResult,
   SectionClone,
   SiteAnalysis,
@@ -109,6 +112,14 @@ export interface CloneOptions extends RemoteNavOptions {
   includeScreenshot: boolean;
   maxAssets: number;
   maxBytesPerAsset: number;
+}
+
+export interface ResponsiveOptions extends RemoteNavOptions {
+  widths: number[];
+  outputDir?: string | undefined;
+  maxDepth: number;
+  maxNodes: number;
+  maxHeightPx: number;
 }
 
 export interface CompareOptions {
@@ -446,6 +457,75 @@ export class DesignAnalyzer {
         assets: manifest,
         assetRefs: options.outputDir ? [] : snapshot.assetRefs,
         ...(screenshot ? { screenshot } : {}),
+        warnings,
+      };
+    } finally {
+      await loaded.context.close();
+    }
+  }
+
+  async extractResponsive(options: ResponsiveOptions): Promise<ResponsiveExtraction> {
+    const loaded = await loadRemotePage(this.browsers, options);
+    try {
+      const warnings = [...loaded.warnings];
+      if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
+      await waitForFonts(loaded.page);
+
+      const mediaInPage = await loaded.page.evaluate(extractMediaQueriesInPage);
+      if (mediaInPage.inaccessibleSheets > 0) {
+        warnings.push(
+          `${mediaInPage.inaccessibleSheets} cross-origin stylesheet(s) were unreadable; their media-query conditions were recovered from raw CSS where possible.`,
+        );
+      }
+      const mediaQueries = mergeMediaQueries(mediaInPage.queries, extractMediaConditionsFromCss(loaded.cssTexts));
+      const breakpoints = parseBreakpoints(mediaQueries.map((query) => query.condition));
+
+      let screenshotsDir: string | undefined;
+      if (options.outputDir) {
+        screenshotsDir = path.resolve(options.outputDir);
+        await mkdir(screenshotsDir, { recursive: true });
+      }
+
+      const viewports: ResponsiveExtraction["viewports"] = [];
+      for (const width of options.widths) {
+        await loaded.page.setViewportSize({ width, height: options.viewport.height });
+        await loaded.page.waitForTimeout(350);
+        if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
+        await loaded.page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
+        await loaded.page.waitForTimeout(150);
+
+        const layout = await loaded.page.evaluate(extractLayoutInPage, {
+          rootSelector: "body",
+          maxDepth: options.maxDepth,
+          maxNodes: options.maxNodes,
+        });
+        warnings.push(...layout.warnings);
+        const pageHeight = await loaded.page.evaluate(() => document.documentElement.scrollHeight);
+
+        let screenshotPath: string | undefined;
+        if (screenshotsDir) {
+          screenshotPath = path.join(screenshotsDir, `responsive-${width}.jpg`);
+          const shot = await loaded.page.screenshot({
+            type: "jpeg",
+            quality: 80,
+            clip: { x: 0, y: 0, width, height: Math.min(pageHeight, options.maxHeightPx) },
+          });
+          await writeFile(screenshotPath, shot);
+        }
+
+        viewports.push({
+          width,
+          pageHeight,
+          layout: layout.root,
+          ...(screenshotPath ? { screenshotPath } : {}),
+        });
+      }
+
+      return {
+        metadata: toMetadata(loaded, await loaded.page.title()),
+        breakpoints,
+        mediaQueries: mediaQueries.slice(0, 100),
+        viewports,
         warnings,
       };
     } finally {

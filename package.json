@@ -1,6 +1,6 @@
 {
   "name": "picassoweb-mcp",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "PicassoWeb — MCP server that turns any website into a faithful replication kit: design tokens, real assets, animations, layout trees, section clones, screenshots, and pixel-diff verification.",
   "type": "module",
   "bin": {
