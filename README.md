@@ -42,23 +42,45 @@ Read-style tools (`analyze_site`, `inspect_component`, `capture_screenshot`, `ex
 
 `extract_assets`, `create_replication_kit`, `clone_section` (with `outputDir`), `extract_responsive` (with `outputDir`), and `capture_screenshot` (with `outputPath`) write to the local filesystem, so they are not marked read-only. Every downloaded asset URL is re-checked against the same SSRF guard as the initial navigation.
 
-## Install
+## Quick start (npx)
 
-Requirements: Node.js 20 or newer and Chromium dependencies supported by Playwright.
+Requirements: Node.js 20 or newer. Add PicassoWeb to your MCP client configuration — no clone, no build:
+
+```json
+{
+  "mcpServers": {
+    "picassoweb": {
+      "command": "npx",
+      "args": ["-y", "picassoweb"]
+    }
+  }
+}
+```
+
+The first run downloads the package and a Chromium build (~130 MB, cached after that). If Chromium is already installed, point the server at it instead:
+
+```json
+{
+  "mcpServers": {
+    "picassoweb": {
+      "command": "npx",
+      "args": ["-y", "picassoweb"],
+      "env": { "CHROME_EXECUTABLE_PATH": "/absolute/path/to/chromium" }
+    }
+  }
+}
+```
+
+## Install from source
 
 ```bash
-npm install
-npx playwright install chromium
+git clone https://github.com/blackridder22/PicassoWeb.git
+cd PicassoWeb
+npm install          # also downloads Chromium via postinstall
 npm run build
 ```
 
-If Chromium is already installed, skip the browser download and point the server at it:
-
-```bash
-CHROME_EXECUTABLE_PATH=/absolute/path/to/chromium npm start
-```
-
-## Connect an MCP client
+## Connect an MCP client (from source)
 
 Build the project, then add a stdio server to your MCP client configuration. Replace the example path with the absolute project path.
 
