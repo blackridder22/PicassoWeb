@@ -1,10 +1,14 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { Page } from "playwright";
+import { pathToFileURL } from "node:url";
+import type { BrowserContext, Page } from "playwright";
 import { BrowserManager, loadHtmlPage, loadRemotePage, type LoadedPage, type WaitUntil } from "./browser.js";
 import { downloadAssets } from "./assets.js";
-import { extractCssVariables, extractFontFaceUrls, extractKeyframes, mergeCssVariables } from "./css.js";
+import { diffScreenshotsInPage } from "./compare.js";
+import { buildRootVariableBlock, extractCssVariables, extractFontFaceUrls, extractKeyframes, mergeCssVariables } from "./css.js";
 import { UserFacingError } from "./errors.js";
+import { buildReplicateMd, summarizeKit, type KitData } from "./kit.js";
+import { assertUrlAllowed } from "./network.js";
 import {
   collectSectionInPage,
   extractAnimationsInPage,
@@ -12,14 +16,17 @@ import {
   extractLayoutInPage,
   extractSiteInPage,
   inspectComponentInPage,
+  type PageDesignSnapshot,
 } from "./page-extractors.js";
 import type {
   AnalyzeOptions,
   AnimationExtraction,
   AssetExtraction,
   AssetRef,
+  CompareResult,
   ComponentInspection,
   LayoutExtraction,
+  ReplicationKit,
   ScreenshotResult,
   SectionClone,
   SiteAnalysis,
@@ -104,12 +111,75 @@ export interface CloneOptions extends RemoteNavOptions {
   maxBytesPerAsset: number;
 }
 
+export interface CompareOptions {
+  originalUrl: string;
+  replicaUrl?: string | undefined;
+  replicaPath?: string | undefined;
+  fullPage: boolean;
+  maxHeightPx: number;
+  threshold: number;
+  allowPrivateReplica: boolean;
+  timeoutMs: number;
+  waitUntil: WaitUntil;
+  viewport: { width: number; height: number };
+  userAgent?: string | undefined;
+  allowPrivateNetwork: boolean;
+  autoScroll: boolean;
+  maxScrolls: number;
+}
+
+export interface KitOptions extends RemoteNavOptions {
+  outputDir: string;
+  includeMobile: boolean;
+  mobileViewportWidth: number;
+  mobileViewportHeight: number;
+  maxElements: number;
+  maxAssets: number;
+  maxBytesPerAsset: number;
+  maxSvgBytes: number;
+  maxHeightPx: number;
+}
+
 function toMetadata(loaded: LoadedPage, title: string): ToolMetadata {
   return {
     requestedUrl: loaded.requestedUrl,
     finalUrl: loaded.finalUrl,
     title,
     analyzedAt: new Date().toISOString(),
+  };
+}
+
+function composeAnalysis(
+  loaded: LoadedPage,
+  snapshot: PageDesignSnapshot,
+  viewport: { width: number; height: number },
+): SiteAnalysis {
+  const externalTokens = extractCssVariables(loaded.cssTexts);
+  const mergedTokens = mergeCssVariables(snapshot.tokens, externalTokens);
+  const tokenLimitReached = mergedTokens.length > 1_000;
+  return {
+    metadata: {
+      requestedUrl: loaded.requestedUrl,
+      finalUrl: loaded.finalUrl,
+      title: snapshot.title,
+      description: snapshot.description,
+      language: snapshot.language,
+      viewport,
+      analyzedElements: snapshot.analyzedElements,
+      totalElements: snapshot.totalElements,
+      truncated: snapshot.truncated,
+      analyzedAt: new Date().toISOString(),
+    },
+    colors: snapshot.colors,
+    typography: snapshot.typography,
+    components: snapshot.components,
+    tokens: mergedTokens.slice(0, 1_000),
+    primitives: snapshot.primitives,
+    warnings: [
+      ...loaded.warnings,
+      ...snapshot.warnings,
+      ...(tokenLimitReached ? ["CSS variable output was limited to the first 1,000 tokens."] : []),
+    ],
   };
 }
 
@@ -121,33 +191,7 @@ async function buildAnalysis(
   try {
     await waitForFonts(loaded.page);
     const snapshot = await loaded.page.evaluate(extractSiteInPage, options);
-    const externalTokens = extractCssVariables(loaded.cssTexts);
-    const mergedTokens = mergeCssVariables(snapshot.tokens, externalTokens);
-    const tokenLimitReached = mergedTokens.length > 1_000;
-    return {
-      metadata: {
-        requestedUrl: loaded.requestedUrl,
-        finalUrl: loaded.finalUrl,
-        title: snapshot.title,
-        description: snapshot.description,
-        language: snapshot.language,
-        viewport,
-        analyzedElements: snapshot.analyzedElements,
-        totalElements: snapshot.totalElements,
-        truncated: snapshot.truncated,
-        analyzedAt: new Date().toISOString(),
-      },
-      colors: snapshot.colors,
-      typography: snapshot.typography,
-      components: snapshot.components,
-      tokens: mergedTokens.slice(0, 1_000),
-      primitives: snapshot.primitives,
-      warnings: [
-        ...loaded.warnings,
-        ...snapshot.warnings,
-        ...(tokenLimitReached ? ["CSS variable output was limited to the first 1,000 tokens."] : []),
-      ],
-    };
+    return composeAnalysis(loaded, snapshot, viewport);
   } finally {
     await loaded.context.close();
   }
@@ -358,6 +402,10 @@ export class DesignAnalyzer {
       const snapshot = await loaded.page.evaluate(collectSectionInPage, { selector: options.selector });
       const warnings = [...loaded.warnings, ...snapshot.warnings];
       let { html, css } = snapshot;
+      if (snapshot.found) {
+        const rootBlock = buildRootVariableBlock(css, snapshot.customProperties);
+        if (rootBlock) css = `${rootBlock}\n\n${css}`;
+      }
       let manifest: SectionClone["assets"] = [];
 
       if (snapshot.found && options.outputDir) {
@@ -405,9 +453,262 @@ export class DesignAnalyzer {
     }
   }
 
+  async compareReplica(options: CompareOptions): Promise<CompareResult> {
+    const sources = [options.replicaUrl, options.replicaPath].filter(Boolean);
+    if (sources.length !== 1) {
+      throw new UserFacingError("Provide exactly one of replicaUrl or replicaPath.");
+    }
+
+    const original = await loadRemotePage(this.browsers, { ...options, url: options.originalUrl });
+    try {
+      const warnings = [...original.warnings];
+      const shotOriginal = await captureForCompare(original.page, options, warnings);
+      const replica = await this.loadReplicaPage(options);
+      try {
+        const shotReplica = await captureForCompare(replica.page, options, warnings);
+        if (Math.abs(shotOriginal.pageHeight - shotReplica.pageHeight) > shotOriginal.pageHeight * 0.02) {
+          warnings.push(
+            `Page heights differ: original ${shotOriginal.pageHeight}px vs replica ${shotReplica.pageHeight}px. Only the overlapping region was compared.`,
+          );
+        }
+
+        // The diff runs on a fresh blank page (no site CSP to block data: images).
+        const diffPage = await original.context.newPage();
+        const diff = await diffPage.evaluate(diffScreenshotsInPage, {
+          imageA: `data:image/png;base64,${shotOriginal.data}`,
+          imageB: `data:image/png;base64,${shotReplica.data}`,
+          threshold: options.threshold,
+          cellSizePx: 200,
+          maxRegions: 12,
+        });
+
+        const matchPercent = diff.totalPixels
+          ? Math.round((1 - diff.mismatchedPixels / diff.totalPixels) * 10_000) / 100
+          : 0;
+        return {
+          metadata: {
+            originalUrl: original.finalUrl,
+            replicaSource: replica.source,
+            analyzedAt: new Date().toISOString(),
+          },
+          viewport: options.viewport,
+          original: { width: shotOriginal.width, height: shotOriginal.height },
+          replica: { width: shotReplica.width, height: shotReplica.height },
+          compared: { width: diff.width, height: diff.height },
+          matchPercent,
+          mismatchedPixels: diff.mismatchedPixels,
+          totalPixels: diff.totalPixels,
+          worstRegions: diff.worstRegions,
+          ...(diff.diffImage ? { diffImage: { mimeType: "image/png", data: diff.diffImage } } : {}),
+          warnings,
+        };
+      } finally {
+        await replica.context.close();
+      }
+    } finally {
+      await original.context.close();
+    }
+  }
+
+  async createReplicationKit(options: KitOptions): Promise<ReplicationKit> {
+    const loaded = await loadRemotePage(this.browsers, options);
+    try {
+      const warnings: string[] = [];
+      if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
+      await waitForFonts(loaded.page);
+      const outputDir = path.resolve(options.outputDir);
+      const screenshotsDir = path.join(outputDir, "screenshots");
+      await mkdir(screenshotsDir, { recursive: true });
+
+      const designSnapshot = await loaded.page.evaluate(extractSiteInPage, {
+        maxElements: options.maxElements,
+        maxComponentExamples: 3,
+        includeHidden: false,
+      });
+      const design = composeAnalysis(loaded, designSnapshot, options.viewport);
+
+      const layoutDesktop = await loaded.page.evaluate(extractLayoutInPage, {
+        rootSelector: "body",
+        maxDepth: 8,
+        maxNodes: 400,
+      });
+      warnings.push(...layoutDesktop.warnings);
+
+      const animSnapshot = await loaded.page.evaluate(extractAnimationsInPage, {
+        maxElements: options.maxElements,
+        includeScrollEffects: true,
+        maxScrolls: options.maxScrolls,
+      });
+      const knownKeyframes = new Set(animSnapshot.keyframes.map((frame) => frame.name));
+      const animations = {
+        keyframes: [...animSnapshot.keyframes, ...extractKeyframes(loaded.cssTexts).filter((frame) => !knownKeyframes.has(frame.name))],
+        animatedElements: animSnapshot.animatedElements,
+        scrollReveals: animSnapshot.scrollReveals,
+        libraries: animSnapshot.libraries,
+      };
+      warnings.push(...animSnapshot.warnings);
+
+      const assetSnapshot = await loaded.page.evaluate(extractAssetsInPage, {
+        maxAssets: options.maxAssets,
+        maxSvgBytes: options.maxSvgBytes,
+        types: [],
+      });
+      const knownFonts = new Set(assetSnapshot.assets.filter((asset) => asset.type === "font").map((asset) => asset.url));
+      for (const url of extractFontFaceUrls(loaded.cssTexts, loaded.finalUrl)) {
+        if (!knownFonts.has(url)) assetSnapshot.assets.push({ type: "font", url, selector: "@font-face" });
+      }
+      const download = await downloadAssets({
+        context: loaded.context,
+        assets: assetSnapshot.assets as AssetRef[],
+        inlineSvgs: assetSnapshot.inlineSvgs,
+        outputDir,
+        allowPrivateNetwork: options.allowPrivateNetwork,
+        maxAssets: options.maxAssets,
+        maxBytesPerAsset: options.maxBytesPerAsset,
+      });
+      warnings.push(...assetSnapshot.warnings, ...download.warnings);
+
+      await loaded.page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
+      const viewportShot = await loaded.page.screenshot({ type: "jpeg", quality: 80 });
+      await writeFile(path.join(screenshotsDir, "desktop-viewport.jpg"), viewportShot);
+      const desktopDims = await loaded.page.evaluate(() => ({
+        width: document.documentElement.scrollWidth,
+        height: document.documentElement.scrollHeight,
+      }));
+      const desktopFull = await loaded.page.screenshot({
+        type: "jpeg",
+        quality: 80,
+        clip: { x: 0, y: 0, width: options.viewport.width, height: Math.min(desktopDims.height, options.maxHeightPx) },
+      });
+      await writeFile(path.join(screenshotsDir, "desktop-full.jpg"), desktopFull);
+
+      let layoutMobile: typeof layoutDesktop | null = null;
+      const files = [
+        "REPLICATE.md",
+        "design.json",
+        "layout.json",
+        "animations.json",
+        "screenshots/desktop-viewport.jpg",
+        "screenshots/desktop-full.jpg",
+        `assets/ (${download.manifest.length + download.inlineSvgs.length} files + manifest.json)`,
+      ];
+      if (options.includeMobile) {
+        await loaded.page.setViewportSize({ width: options.mobileViewportWidth, height: options.mobileViewportHeight });
+        await loaded.page.waitForTimeout(400);
+        await autoScrollPage(loaded.page, options.maxScrolls);
+        await loaded.page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
+        await loaded.page.waitForTimeout(150);
+        const mobileDims = await loaded.page.evaluate(() => ({
+          width: document.documentElement.scrollWidth,
+          height: document.documentElement.scrollHeight,
+        }));
+        const mobileFull = await loaded.page.screenshot({
+          type: "jpeg",
+          quality: 80,
+          clip: { x: 0, y: 0, width: options.mobileViewportWidth, height: Math.min(mobileDims.height, options.maxHeightPx) },
+        });
+        await writeFile(path.join(screenshotsDir, "mobile-full.jpg"), mobileFull);
+        layoutMobile = await loaded.page.evaluate(extractLayoutInPage, {
+          rootSelector: "body",
+          maxDepth: 8,
+          maxNodes: 400,
+        });
+        files.splice(6, 0, "screenshots/mobile-full.jpg");
+      }
+
+      const kitData: KitData = {
+        url: loaded.finalUrl,
+        title: design.metadata.title,
+        viewport: options.viewport,
+        design,
+        layoutDesktop: layoutDesktop.root,
+        layoutMobile: layoutMobile?.root ?? null,
+        animations,
+        manifest: download.manifest,
+        inlineSvgCount: download.inlineSvgs.length,
+        skippedAssets: download.skipped.length,
+        files,
+      };
+      await writeFile(path.join(outputDir, "design.json"), JSON.stringify(design, null, 2));
+      await writeFile(
+        path.join(outputDir, "layout.json"),
+        JSON.stringify({ desktop: layoutDesktop.root, mobile: layoutMobile?.root ?? null }, null, 2),
+      );
+      await writeFile(path.join(outputDir, "animations.json"), JSON.stringify(animations, null, 2));
+      await writeFile(path.join(outputDir, "REPLICATE.md"), buildReplicateMd(kitData));
+
+      return {
+        metadata: toMetadata(loaded, design.metadata.title),
+        outputDir,
+        files,
+        summary: summarizeKit(kitData),
+        screenshot: { mimeType: "image/jpeg", data: viewportShot.toString("base64") },
+        warnings: [...design.warnings, ...warnings],
+      };
+    } finally {
+      await loaded.context.close();
+    }
+  }
+
+  private async loadReplicaPage(options: CompareOptions): Promise<{ context: BrowserContext; page: Page; source: string }> {
+    const { context, page } = await this.browsers.newPage({ viewport: options.viewport });
+    try {
+      if (options.replicaPath) {
+        const resolved = path.resolve(options.replicaPath);
+        await page.goto(pathToFileURL(resolved).href, { timeout: options.timeoutMs, waitUntil: "load" });
+        return { context, page, source: resolved };
+      }
+      const url = await assertUrlAllowed(options.replicaUrl!, options.allowPrivateReplica);
+      await page.goto(url.href, { timeout: options.timeoutMs, waitUntil: options.waitUntil });
+      return { context, page, source: url.href };
+    } catch (error) {
+      await context.close();
+      throw error;
+    }
+  }
+
   async close(): Promise<void> {
     await this.browsers.close();
   }
+}
+
+/**
+ * Deterministic screenshot for diffing: freeze animations/transitions, pause videos,
+ * scroll to the top, and capture PNG of the overlapping page region.
+ */
+async function captureForCompare(
+  page: Page,
+  options: Pick<CompareOptions, "fullPage" | "maxHeightPx" | "viewport" | "autoScroll" | "maxScrolls">,
+  warnings: string[],
+): Promise<{ data: string; width: number; height: number; pageHeight: number }> {
+  if (options.autoScroll) await autoScrollPage(page, options.maxScrolls);
+  await waitForFonts(page);
+  await page
+    .addStyleTag({
+      content:
+        "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}html{scroll-behavior:auto!important}",
+    })
+    .catch(() => {
+      warnings.push("Could not inject the animation-freeze style (likely CSP); the diff may include moving elements.");
+    });
+  await page
+    .evaluate(() => {
+      for (const video of document.querySelectorAll("video")) video.pause();
+      window.scrollTo(0, 0);
+    })
+    .catch(() => undefined);
+  await page.waitForTimeout(150);
+
+  const dims = await page.evaluate(() => ({
+    width: document.documentElement.scrollWidth,
+    height: document.documentElement.scrollHeight,
+  }));
+  const height = options.fullPage ? Math.min(dims.height, options.maxHeightPx) : options.viewport.height;
+  const buffer = await page.screenshot({
+    type: "png",
+    clip: { x: 0, y: 0, width: options.viewport.width, height },
+  });
+  return { data: buffer.toString("base64"), width: options.viewport.width, height, pageHeight: dims.height };
 }
 
 const STATE_PROPS = [

@@ -1,10 +1,10 @@
 {
-  "name": "webcopy-design-mcp",
-  "version": "0.1.0",
-  "description": "MCP server that extracts colors, typography, design tokens, and reusable components from websites.",
+  "name": "picassoweb-mcp",
+  "version": "0.6.0",
+  "description": "PicassoWeb — MCP server that turns any website into a faithful replication kit: design tokens, real assets, animations, layout trees, section clones, screenshots, and pixel-diff verification.",
   "type": "module",
   "bin": {
-    "webcopy-design-mcp": "dist/index.js"
+    "picassoweb-mcp": "dist/index.js"
   },
   "files": [
     "dist",

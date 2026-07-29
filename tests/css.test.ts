@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildRootVariableBlock,
   classifyCssVariable,
   extractCssVariables,
   extractFontFaceUrls,
@@ -74,6 +75,22 @@ describe("@keyframes extraction", () => {
     ]);
     expect(frames).toHaveLength(1);
     expect(frames[0]?.frames[0]?.styles.opacity).toBe(".5");
+  });
+});
+
+describe(":root variable block for cloned sections", () => {
+  it("declares referenced variables including transitive references", () => {
+    const block = buildRootVariableBlock(".btn { color: var(--brand); }", {
+      "--brand": "var(--brand-500)",
+      "--brand-500": "#6d5dfc",
+      "--unused": "red",
+    });
+    expect(block).toBe(":root {\n  --brand: var(--brand-500);\n  --brand-500: #6d5dfc;\n}");
+  });
+
+  it("returns an empty string when the CSS references no known variables", () => {
+    expect(buildRootVariableBlock(".btn { color: red; }", { "--brand": "#fff" })).toBe("");
+    expect(buildRootVariableBlock(".btn { color: var(--missing); }", {})).toBe("");
   });
 });
 

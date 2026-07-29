@@ -52,8 +52,8 @@ export function createServer(analyzer = new DesignAnalyzer()): {
   close: () => Promise<void>;
 } {
   const server = new McpServer({
-    name: "webcopy-design-mcp",
-    version: "0.1.0",
+    name: "picassoweb-mcp",
+    version: "0.6.0",
   });
 
   server.registerTool(
@@ -375,6 +375,110 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           includeScreenshot: input.includeScreenshot,
           maxAssets: input.maxAssets,
           maxBytesPerAsset: input.maxBytesPerAsset,
+          timeoutMs: input.timeoutMs,
+          waitUntil: input.waitUntil,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          userAgent: input.userAgent,
+          allowPrivateNetwork: input.allowPrivateNetwork,
+          autoScroll: input.autoScroll,
+          maxScrolls: input.maxScrolls,
+        });
+        if (result.screenshot) {
+          const { screenshot, ...rest } = result;
+          return imageResult(rest, [screenshot]);
+        }
+        return textResult(result);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "compare_replica",
+    {
+      title: "Compare replica against original",
+      description:
+        "Screenshot the original website and a replica (local file or URL) at the same viewport with animations frozen, then pixel-diff them. Returns a match percentage, the worst-matching regions with coordinates, and a visual diff image. Use in a loop: build, compare, fix the worst regions, repeat.",
+      inputSchema: {
+        originalUrl: z.url().describe("Absolute http:// or https:// URL of the original website."),
+        replicaUrl: z.string().min(1).max(2_000).optional().describe("URL of the replica, e.g. http://localhost:5173. Provide this or replicaPath."),
+        replicaPath: z.string().min(1).max(1_000).optional().describe("Absolute path to a local replica HTML file. Provide this or replicaUrl."),
+        fullPage: z.boolean().default(true).describe("Compare the full page instead of only the viewport."),
+        maxHeightPx: z.number().int().min(1_000).max(20_000).default(8_000).describe("Cap on the compared page height."),
+        threshold: z.number().int().min(0).max(765).default(30).describe("Per-pixel RGB delta (sum of channel differences) above which a pixel counts as mismatched."),
+        allowPrivateReplica: z.boolean().default(true).describe("Allow localhost/private replica URLs (the usual case for a dev server)."),
+        ...viewportFields,
+        ...navigationFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.compareReplica({
+          originalUrl: input.originalUrl,
+          replicaUrl: input.replicaUrl,
+          replicaPath: input.replicaPath,
+          fullPage: input.fullPage,
+          maxHeightPx: input.maxHeightPx,
+          threshold: input.threshold,
+          allowPrivateReplica: input.allowPrivateReplica,
+          timeoutMs: input.timeoutMs,
+          waitUntil: input.waitUntil,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          userAgent: input.userAgent,
+          allowPrivateNetwork: input.allowPrivateNetwork,
+          autoScroll: input.autoScroll,
+          maxScrolls: input.maxScrolls,
+        });
+        if (result.diffImage) {
+          const { diffImage, ...rest } = result;
+          return imageResult(rest, [diffImage]);
+        }
+        return textResult(result);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "create_replication_kit",
+    {
+      title: "Create a full replication kit",
+      description:
+        "One-shot capture of everything needed to replicate a website, written to a local folder: desktop + mobile screenshots, downloaded assets with manifest, design.json (tokens/colors/typography), layout.json (desktop + mobile trees), animations.json, and a REPLICATE.md guide. Loads the page once, so it is much faster than calling the individual tools separately.",
+      inputSchema: {
+        url: z.url().describe("Absolute http:// or https:// URL to build the kit for."),
+        outputDir: z.string().min(1).max(1_000).describe("Absolute directory to write the kit into."),
+        includeMobile: z.boolean().default(true).describe("Also capture a mobile-viewport screenshot and layout tree."),
+        mobileViewportWidth: z.number().int().min(320).max(1_024).default(390).describe("Mobile capture width."),
+        mobileViewportHeight: z.number().int().min(480).max(1_600).default(844).describe("Mobile capture height."),
+        maxElements: z.number().int().min(100).max(10_000).default(2_500).describe("Maximum DOM elements to analyze."),
+        maxAssets: z.number().int().min(1).max(2_000).default(200).describe("Maximum unique assets to download."),
+        maxBytesPerAsset: z.number().int().min(1_000).max(50_000_000).default(5_000_000).describe("Skip assets larger than this."),
+        maxSvgBytes: z.number().int().min(1_000).max(1_000_000).default(100_000).describe("Skip inline SVGs larger than this."),
+        maxHeightPx: z.number().int().min(1_000).max(20_000).default(8_000).describe("Full-page screenshots taller than this are clipped."),
+        ...viewportFields,
+        ...navigationFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.createReplicationKit({
+          url: input.url,
+          outputDir: input.outputDir,
+          includeMobile: input.includeMobile,
+          mobileViewportWidth: input.mobileViewportWidth,
+          mobileViewportHeight: input.mobileViewportHeight,
+          maxElements: input.maxElements,
+          maxAssets: input.maxAssets,
+          maxBytesPerAsset: input.maxBytesPerAsset,
+          maxSvgBytes: input.maxSvgBytes,
+          maxHeightPx: input.maxHeightPx,
           timeoutMs: input.timeoutMs,
           waitUntil: input.waitUntil,
           viewport: { width: input.viewportWidth, height: input.viewportHeight },

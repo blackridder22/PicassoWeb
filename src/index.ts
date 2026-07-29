@@ -21,4 +21,4 @@ process.once("SIGTERM", () => {
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error("webcopy-design-mcp is running on stdio");
+console.error("picassoweb-mcp is running on stdio");

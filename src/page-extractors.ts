@@ -576,6 +576,20 @@ export function extractAssetsInPage(options: {
         const url = resolve(candidate);
         if (url && !url.startsWith("data:")) push({ type: "image", url, selector, ...(img.alt ? { alt: img.alt } : {}) });
       }
+      // Lazy-loading libraries keep the real URL in data-* attributes until the image
+      // scrolls into view; anything past the scroll cap would otherwise be missed.
+      for (const attribute of ["data-src", "data-lazy-src", "data-original", "data-lazy"]) {
+        const raw = img.getAttribute(attribute);
+        if (!raw || raw.startsWith("data:")) continue;
+        const url = resolve(raw);
+        if (url) push({ type: "image", url, selector, ...(img.alt ? { alt: img.alt } : {}) });
+      }
+      for (const attribute of ["data-srcset", "data-lazy-srcset"]) {
+        for (const candidate of parseSrcset(img.getAttribute(attribute) ?? "")) {
+          const url = resolve(candidate);
+          if (url && !url.startsWith("data:")) push({ type: "image", url, selector, ...(img.alt ? { alt: img.alt } : {}) });
+        }
+      }
     }
     for (const source of Array.from(document.querySelectorAll("picture source"))) {
       const selector = selectorFor(source);
@@ -583,6 +597,13 @@ export function extractAssetsInPage(options: {
         const url = resolve(candidate);
         if (url && !url.startsWith("data:")) push({ type: "image", url, selector });
       }
+    }
+    for (const element of Array.from(document.querySelectorAll<HTMLElement>("[data-bg], [data-background-image]"))) {
+      const raw = element.getAttribute("data-bg") ?? element.getAttribute("data-background-image");
+      if (!raw || raw.startsWith("data:")) continue;
+      const cleaned = raw.replace(/^url\(\s*['"]?/, "").replace(/['"]?\s*\)$/, "");
+      const url = resolve(cleaned);
+      if (url) push({ type: "background", url, selector: selectorFor(element) });
     }
   }
 
@@ -1003,6 +1024,7 @@ export interface SectionSnapshot {
   html: string;
   css: string;
   assetRefs: AssetRef[];
+  customProperties: Record<string, string>;
   warnings: string[];
 }
 
@@ -1030,11 +1052,29 @@ export function collectSectionInPage(input: { selector: string }): SectionSnapsh
   try {
     target = document.querySelector(input.selector);
   } catch (error) {
-    return { found: false, html: "", css: "", assetRefs: [], warnings: [`Invalid selector: ${error instanceof Error ? error.message : String(error)}`] };
+    return { found: false, html: "", css: "", assetRefs: [], customProperties: {}, warnings: [`Invalid selector: ${error instanceof Error ? error.message : String(error)}`] };
   }
-  if (!target) return { found: false, html: "", css: "", assetRefs: [], warnings: [`No element matched "${input.selector}".`] };
+  if (!target) return { found: false, html: "", css: "", assetRefs: [], customProperties: {}, warnings: [`No element matched "${input.selector}".`] };
 
   const subtree = [target, ...Array.from(target.querySelectorAll("*"))];
+  const resolveUrl = (raw: string): string | null => {
+    try {
+      return new URL(raw, document.baseURI).href;
+    } catch {
+      return null;
+    }
+  };
+  const absolutizeSrcset = (value: string): string =>
+    value
+      .split(",")
+      .map((part) => {
+        const [url, ...descriptor] = part.trim().split(/\s+/);
+        if (!url) return "";
+        const absolute = url.startsWith("data:") ? url : resolveUrl(url) ?? url;
+        return [absolute, ...descriptor].join(" ");
+      })
+      .filter(Boolean)
+      .join(", ");
 
   // Cleaned HTML: drop scripts and event-handler / framework-runtime attributes.
   const clone = target.cloneNode(true) as Element;
@@ -1046,6 +1086,43 @@ export function collectSectionInPage(input: { selector: string }): SectionSnapsh
     for (const child of Array.from(element.children)) stripAttrs(child);
   };
   stripAttrs(clone);
+
+  // Absolutize media URLs in the clone so the standalone snippet doesn't depend on the
+  // original page's base URL — and so asset-URL rewriting (which matches absolute URLs)
+  // also catches src/srcset attributes that were relative in the source markup.
+  const pairAbsolutize = (cloneSel: string, liveList: Element[], apply: (cloneEl: Element, liveEl: Element) => void): void => {
+    const cloneList = Array.from(clone.querySelectorAll(cloneSel));
+    if (clone.matches(cloneSel)) cloneList.unshift(clone);
+    for (let index = 0; index < cloneList.length && index < liveList.length; index += 1) {
+      apply(cloneList[index]!, liveList[index]!);
+    }
+  };
+  const liveMatching = (selector: string): Element[] => subtree.filter((element) => element.matches(selector));
+  pairAbsolutize("img", liveMatching("img"), (cloneEl, liveEl) => {
+    const live = liveEl as HTMLImageElement;
+    const src = live.currentSrc || live.src;
+    if (src && !src.startsWith("data:")) cloneEl.setAttribute("src", src);
+    const srcset = cloneEl.getAttribute("srcset");
+    if (srcset) cloneEl.setAttribute("srcset", absolutizeSrcset(srcset));
+  });
+  pairAbsolutize("source", liveMatching("source"), (cloneEl) => {
+    const srcset = cloneEl.getAttribute("srcset");
+    if (srcset) cloneEl.setAttribute("srcset", absolutizeSrcset(srcset));
+    const src = cloneEl.getAttribute("src");
+    if (src && !src.startsWith("data:")) {
+      const absolute = resolveUrl(src);
+      if (absolute) cloneEl.setAttribute("src", absolute);
+    }
+  });
+  pairAbsolutize("video", liveMatching("video"), (cloneEl) => {
+    for (const attribute of ["src", "poster"]) {
+      const value = cloneEl.getAttribute(attribute);
+      if (value && !value.startsWith("data:")) {
+        const absolute = resolveUrl(value);
+        if (absolute) cloneEl.setAttribute(attribute, absolute);
+      }
+    }
+  });
   const html = clone.outerHTML.slice(0, 200_000);
 
   // Scoped CSS: keep rules whose selector matches any element in the subtree, plus
@@ -1135,6 +1212,20 @@ export function collectSectionInPage(input: { selector: string }): SectionSnapsh
     if (element instanceof HTMLImageElement) {
       const src = element.currentSrc || element.src;
       if (src && !src.startsWith("data:")) pushRef({ type: "image", url: src, selector: selectorFor(element), ...(element.alt ? { alt: element.alt } : {}) });
+      for (const part of (element.getAttribute("srcset") ?? "").split(",")) {
+        const candidate = part.trim().split(/\s+/)[0];
+        if (!candidate || candidate.startsWith("data:")) continue;
+        const url = resolve(candidate);
+        if (url) pushRef({ type: "image", url, selector: selectorFor(element), ...(element.alt ? { alt: element.alt } : {}) });
+      }
+    }
+    if (element.tagName === "SOURCE") {
+      for (const part of (element.getAttribute("srcset") ?? "").split(",")) {
+        const candidate = part.trim().split(/\s+/)[0];
+        if (!candidate || candidate.startsWith("data:")) continue;
+        const url = resolve(candidate);
+        if (url) pushRef({ type: "image", url, selector: selectorFor(element) });
+      }
     }
     const background = getComputedStyle(element).backgroundImage;
     if (background && background !== "none") {
@@ -1148,5 +1239,36 @@ export function collectSectionInPage(input: { selector: string }): SectionSnapsh
     }
   }
 
-  return { found: true, html, css: cssParts.join("\n\n"), assetRefs, warnings };
+  // Custom properties visible on this page, so the caller can re-declare the ones the
+  // scoped CSS references (`:root` rules never match a subtree element).
+  const customProperties: Record<string, string> = {};
+  const recordCustomProps = (style: CSSStyleDeclaration): void => {
+    for (const property of style) {
+      if (!property.startsWith("--")) continue;
+      const value = style.getPropertyValue(property).trim();
+      if (value && !(property in customProperties)) customProperties[property] = value;
+    }
+  };
+  const visitForProps = (rules: CSSRuleList): void => {
+    for (const rule of Array.from(rules)) {
+      if ("style" in rule && rule.style instanceof CSSStyleDeclaration) recordCustomProps(rule.style);
+      if ("cssRules" in rule) {
+        try {
+          visitForProps((rule as CSSGroupingRule).cssRules);
+        } catch {
+          // Ignore inaccessible nested rules.
+        }
+      }
+    }
+  };
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      visitForProps(sheet.cssRules);
+    } catch {
+      // Cross-origin; the computed-style fallback below still applies.
+    }
+  }
+  recordCustomProps(getComputedStyle(document.documentElement));
+
+  return { found: true, html, css: cssParts.join("\n\n"), assetRefs, customProperties, warnings };
 }

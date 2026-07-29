@@ -1,6 +1,8 @@
-# Webcopy Design MCP
+# PicassoWeb MCP
 
-Webcopy Design MCP opens a website in Chromium and turns its rendered interface into structured design data for an AI client. It extracts the actual computed colors, typography, CSS variables, layout primitives, and reusable component families instead of only searching the raw source for CSS strings. Beyond the design system, it can screenshot the page, download the real assets (images, inline SVG logos/icons, fonts, video), extract the motion design (`@keyframes`, transitions, animation libraries, scroll reveals), map the layout tree, and clone a section to self-contained HTML + CSS + assets — so a replica can match the original instead of approximating it.
+> "Good artists copy, great artists steal." — the tool formerly known as webcopy-design-mcp.
+
+PicassoWeb opens a website in Chromium and turns its rendered interface into everything an AI client needs to replicate it faithfully. It extracts the actual computed colors, typography, CSS variables, layout primitives, and reusable component families instead of only searching the raw source for CSS strings. Beyond the design system, it can screenshot the page, download the real assets (images, inline SVG logos/icons, fonts, video), extract the motion design (`@keyframes`, transitions, animation libraries, scroll reveals), map the layout tree, clone a section to self-contained HTML + CSS + assets, produce a complete one-shot replication kit, and **pixel-diff a replica against the original** so an agent can iterate until the copy matches.
 
 ## What it extracts
 
@@ -24,13 +26,15 @@ JavaScript-rendered pages are supported. By default, the analyzer also scrolls t
 | `extract_assets` | Download the real images, background images, inline SVG icons/logos, videos, favicons, and web fonts into a local `assets/` folder with a `manifest.json` mapping each file to where it appears. Lets a replica reuse the exact original assets instead of re-drawing them. |
 | `extract_animations` | Extract `@keyframes`, per-element `animation`/`transition` settings, detected animation libraries (GSAP, Framer Motion, AOS, Lottie, CSS scroll-driven), and scroll-triggered reveal effects captured by diffing styles before and after scrolling. |
 | `extract_layout` | Return a simplified DOM tree with only layout-relevant computed styles per node (flex/grid, sizing, spacing, positioning) and section labels — how the page is structured, not just its tokens. |
-| `clone_section` | Return a self-contained copy of one section: cleaned HTML (scripts/handlers stripped, inline SVG preserved), scoped CSS matching that subtree plus the `@keyframes`/`@font-face` it depends on, its assets, and a screenshot. With `outputDir`, assets are downloaded and URLs rewritten to relative paths so the snippet renders standalone. |
+| `clone_section` | Return a self-contained copy of one section: cleaned HTML (scripts/handlers stripped, inline SVG preserved, media URLs absolutized), scoped CSS matching that subtree plus the `@keyframes`/`@font-face`/`:root` CSS variables it depends on, its assets, and a screenshot. With `outputDir`, assets are downloaded and URLs rewritten to relative paths so the snippet renders standalone. |
+| `create_replication_kit` | One-shot capture of everything, written to a folder: desktop + mobile screenshots, `assets/` with manifest, `design.json`, `layout.json` (desktop + mobile trees), `animations.json`, and a `REPLICATE.md` guide. Loads the page once, so it is much faster than calling the individual tools separately. |
+| `compare_replica` | The verification loop: screenshot the original and a replica (local file or URL) at the same viewport with animations frozen, pixel-diff them, and return a match percentage, the worst-matching regions with coordinates, and a visual diff image. Build → compare → fix the worst regions → repeat until it matches. |
 
-All tools return JSON text and MCP structured content. `capture_screenshot` and `clone_section` additionally return the screenshot as an MCP image content block.
+All tools return JSON text and MCP structured content. `capture_screenshot`, `clone_section`, `create_replication_kit`, and `compare_replica` additionally return an image content block (screenshot or visual diff).
 
 ### Tools that write files
 
-`extract_assets`, `clone_section` (with `outputDir`), and `capture_screenshot` (with `outputPath`) write to the local filesystem, so they are not marked read-only. Every downloaded asset URL is re-checked against the same SSRF guard as the initial navigation.
+`extract_assets`, `create_replication_kit`, `clone_section` (with `outputDir`), and `capture_screenshot` (with `outputPath`) write to the local filesystem, so they are not marked read-only. Every downloaded asset URL is re-checked against the same SSRF guard as the initial navigation.
 
 ## Install
 
@@ -55,7 +59,7 @@ Build the project, then add a stdio server to your MCP client configuration. Rep
 ```json
 {
   "mcpServers": {
-    "webcopy-design": {
+    "picassoweb": {
       "command": "node",
       "args": ["/absolute/path/to/webcopy-design-mcp/dist/index.js"]
     }
@@ -68,7 +72,7 @@ During development, the client can launch the TypeScript entry point directly:
 ```json
 {
   "mcpServers": {
-    "webcopy-design-dev": {
+    "picassoweb-dev": {
       "command": "npx",
       "args": ["tsx", "/absolute/path/to/webcopy-design-mcp/src/index.ts"]
     }
@@ -116,7 +120,7 @@ Analyze source supplied directly by an agent or another tool:
 The image uses the official Playwright runtime, so Chromium and its system libraries are already present.
 
 ```bash
-docker build -t webcopy-design-mcp .
+docker build -t picassoweb-mcp .
 ```
 
 An MCP client can launch the container as its stdio command:
@@ -124,9 +128,9 @@ An MCP client can launch the container as its stdio command:
 ```json
 {
   "mcpServers": {
-    "webcopy-design": {
+    "picassoweb": {
       "command": "docker",
-      "args": ["run", "--rm", "-i", "webcopy-design-mcp"]
+      "args": ["run", "--rm", "-i", "picassoweb-mcp"]
     }
   }
 }
@@ -142,6 +146,8 @@ An MCP client can launch the container as its stdio command:
 - Input sizes, navigation time, DOM sampling, selector matches, CSS collection, and returned HTML are bounded.
 
 For a trusted local development site, pass `"allowPrivateNetwork": true`. This should remain disabled when calls can be influenced by untrusted content.
+
+`compare_replica` is the one exception with a relaxed default: `allowPrivateReplica` defaults to `true` so the replica side can point at a localhost dev server or a local file, which is the normal workflow. The original URL is still fully SSRF-guarded.
 
 ## Development
 

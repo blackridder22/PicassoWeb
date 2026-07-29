@@ -229,6 +229,47 @@ export interface LayoutExtraction {
   warnings: string[];
 }
 
+export interface CompareResult {
+  metadata: {
+    originalUrl: string;
+    replicaSource: string;
+    analyzedAt: string;
+  };
+  viewport: { width: number; height: number };
+  original: { width: number; height: number };
+  replica: { width: number; height: number };
+  compared: { width: number; height: number };
+  matchPercent: number;
+  mismatchedPixels: number;
+  totalPixels: number;
+  worstRegions: Array<{ x: number; y: number; width: number; height: number; mismatchPercent: number }>;
+  diffImage?: { mimeType: string; data: string };
+  warnings: string[];
+}
+
+export interface ReplicationKitSummary {
+  topColors: string[];
+  fonts: string[];
+  componentTypes: string[];
+  layoutSections: string[];
+  keyframes: number;
+  animatedElements: number;
+  scrollReveals: number;
+  libraries: string[];
+  assetsDownloaded: number;
+  inlineSvgs: number;
+  skippedAssets: number;
+}
+
+export interface ReplicationKit {
+  metadata: ToolMetadata;
+  outputDir: string;
+  files: string[];
+  summary: ReplicationKitSummary;
+  screenshot?: { mimeType: string; data: string };
+  warnings: string[];
+}
+
 export interface SectionClone {
   metadata: ToolMetadata;
   selector: string;

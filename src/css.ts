@@ -122,6 +122,29 @@ export function extractFontFaceUrls(cssTexts: string[], baseUrl?: string): strin
   return [...urls];
 }
 
+/**
+ * Build a `:root { ... }` block declaring every custom property the given CSS
+ * references via `var()`, following references inside variable values transitively.
+ * Returns an empty string when nothing is referenced. Used by clone_section: scoped
+ * subtree rules never match `:root`, so the variables they rely on must be re-declared.
+ */
+export function buildRootVariableBlock(css: string, customProperties: Record<string, string>): string {
+  const varRef = /var\(\s*(--[\w-]+)/g;
+  const needed = new Set<string>();
+  const queue = [...css.matchAll(varRef)].map((match) => match[1]!);
+  while (queue.length) {
+    const name = queue.pop()!;
+    if (needed.has(name)) continue;
+    const value = customProperties[name];
+    if (value === undefined) continue;
+    needed.add(name);
+    for (const match of value.matchAll(varRef)) queue.push(match[1]!);
+  }
+  if (!needed.size) return "";
+  const declarations = [...needed].sort().map((name) => `  ${name}: ${customProperties[name]};`);
+  return `:root {\n${declarations.join("\n")}\n}`;
+}
+
 export function mergeCssVariables(
   inPage: CssVariable[],
   external: CssVariable[],

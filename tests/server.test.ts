@@ -32,17 +32,43 @@ describe("MCP contract", () => {
       "extract_animations",
       "extract_layout",
       "clone_section",
+      "compare_replica",
+      "create_replication_kit",
     ]);
 
     // Tools that only read stay read-only; tools that can write files (assets,
-    // screenshots, clones) are not.
+    // screenshots, clones, kits) are not.
     const byName = new Map(result.tools.map((tool) => [tool.name, tool] as const));
-    for (const name of ["analyze_site", "analyze_html", "inspect_component", "extract_animations", "extract_layout"]) {
+    for (const name of ["analyze_site", "analyze_html", "inspect_component", "extract_animations", "extract_layout", "compare_replica"]) {
       expect(byName.get(name)?.annotations?.readOnlyHint).toBe(true);
     }
-    for (const name of ["capture_screenshot", "extract_assets", "clone_section"]) {
+    for (const name of ["capture_screenshot", "extract_assets", "clone_section", "create_replication_kit"]) {
       expect(byName.get(name)?.annotations?.readOnlyHint).toBe(false);
     }
+  });
+
+  it("rejects compare_replica without a replica source before launching Chromium", async () => {
+    const { server, close } = createServer();
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    cleanups.push(async () => {
+      await client.close();
+      await server.close();
+      await close();
+    });
+
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const result = await client.callTool({
+      name: "compare_replica",
+      arguments: { originalUrl: "https://example.com" },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "text", text: expect.stringContaining("exactly one of replicaUrl or replicaPath") }),
+      ]),
+    );
   });
 
   it("returns a tool error for a blocked local URL without launching Chromium", async () => {
