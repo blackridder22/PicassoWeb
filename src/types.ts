@@ -108,6 +108,11 @@ export interface ComponentInspection {
     };
     childStructure: string[];
     outerHtml: string;
+    states?: {
+      hover?: Record<string, string>;
+      focus?: Record<string, string>;
+      active?: Record<string, string>;
+    };
   }>;
   warnings: string[];
 }
@@ -116,4 +121,121 @@ export interface AnalyzeOptions {
   maxElements: number;
   maxComponentExamples: number;
   includeHidden: boolean;
+}
+
+export type ToolMetadata = Pick<SiteMetadata, "requestedUrl" | "finalUrl" | "title" | "analyzedAt">;
+
+export interface ScreenshotResult {
+  metadata: ToolMetadata;
+  mode: "viewport" | "fullPage" | "element";
+  mimeType: string;
+  data: string;
+  bytes: number;
+  savedPath?: string;
+  selector?: string;
+  warnings: string[];
+}
+
+export type AssetType = "image" | "svg" | "font" | "video" | "favicon" | "background";
+
+export interface AssetRef {
+  type: AssetType;
+  url?: string;
+  selector: string;
+  alt?: string;
+  width?: number;
+  height?: number;
+  inlineSvg?: string;
+  poster?: string;
+}
+
+export interface AssetManifestEntry {
+  file: string;
+  type: AssetType;
+  originalUrl?: string;
+  bytes?: number;
+  contentType?: string;
+  width?: number;
+  height?: number;
+  alt?: string;
+  usedBy: string[];
+}
+
+export interface AssetExtraction {
+  metadata: ToolMetadata;
+  outputDir: string;
+  assets: AssetManifestEntry[];
+  inlineSvgs: Array<{ file: string; selector: string; markup: string }>;
+  skipped: Array<{ url: string; reason: string }>;
+  warnings: string[];
+}
+
+export interface KeyframeAnimation {
+  name: string;
+  frames: Array<{ offset: string; styles: Record<string, string> }>;
+}
+
+export interface ElementMotion {
+  selector: string;
+  animations: Array<{
+    name: string;
+    duration: string;
+    timingFunction: string;
+    delay: string;
+    iterationCount: string;
+    direction: string;
+    fillMode: string;
+  }>;
+  transitions: Array<{
+    property: string;
+    duration: string;
+    timingFunction: string;
+    delay: string;
+  }>;
+}
+
+export interface ScrollReveal {
+  selector: string;
+  initial: Record<string, string>;
+  final: Record<string, string>;
+}
+
+export interface AnimationExtraction {
+  metadata: ToolMetadata;
+  keyframes: KeyframeAnimation[];
+  animatedElements: ElementMotion[];
+  scrollReveals: ScrollReveal[];
+  libraries: Array<{ name: string; evidence: string; selectors: string[] }>;
+  warnings: string[];
+}
+
+export interface LayoutNode {
+  tag: string;
+  id?: string;
+  classes?: string[];
+  role?: string;
+  section?: string;
+  text?: string;
+  bounds: { x: number; y: number; width: number; height: number };
+  styles: Record<string, string>;
+  children?: LayoutNode[];
+}
+
+export interface LayoutExtraction {
+  metadata: ToolMetadata;
+  root: LayoutNode | null;
+  nodeCount: number;
+  truncated: boolean;
+  warnings: string[];
+}
+
+export interface SectionClone {
+  metadata: ToolMetadata;
+  selector: string;
+  html: string;
+  css: string;
+  assets: AssetManifestEntry[];
+  assetRefs: AssetRef[];
+  screenshot?: { mimeType: string; data: string };
+  warnings: string[];
 }

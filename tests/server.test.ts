@@ -10,7 +10,7 @@ afterEach(async () => {
 });
 
 describe("MCP contract", () => {
-  it("publishes the three design inspection tools", async () => {
+  it("publishes the full design inspection toolset", async () => {
     const { server, close } = createServer();
     const client = new Client({ name: "test-client", version: "1.0.0" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -27,8 +27,22 @@ describe("MCP contract", () => {
       "analyze_site",
       "analyze_html",
       "inspect_component",
+      "capture_screenshot",
+      "extract_assets",
+      "extract_animations",
+      "extract_layout",
+      "clone_section",
     ]);
-    expect(result.tools.every((tool) => tool.annotations?.readOnlyHint)).toBe(true);
+
+    // Tools that only read stay read-only; tools that can write files (assets,
+    // screenshots, clones) are not.
+    const byName = new Map(result.tools.map((tool) => [tool.name, tool] as const));
+    for (const name of ["analyze_site", "analyze_html", "inspect_component", "extract_animations", "extract_layout"]) {
+      expect(byName.get(name)?.annotations?.readOnlyHint).toBe(true);
+    }
+    for (const name of ["capture_screenshot", "extract_assets", "clone_section"]) {
+      expect(byName.get(name)?.annotations?.readOnlyHint).toBe(false);
+    }
   });
 
   it("returns a tool error for a blocked local URL without launching Chromium", async () => {

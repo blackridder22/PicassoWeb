@@ -1,6 +1,6 @@
 # Webcopy Design MCP
 
-Webcopy Design MCP opens a website in Chromium and turns its rendered interface into structured design data for an AI client. It extracts the actual computed colors, typography, CSS variables, layout primitives, and reusable component families instead of only searching the raw source for CSS strings.
+Webcopy Design MCP opens a website in Chromium and turns its rendered interface into structured design data for an AI client. It extracts the actual computed colors, typography, CSS variables, layout primitives, and reusable component families instead of only searching the raw source for CSS strings. Beyond the design system, it can screenshot the page, download the real assets (images, inline SVG logos/icons, fonts, video), extract the motion design (`@keyframes`, transitions, animation libraries, scroll reveals), map the layout tree, and clone a section to self-contained HTML + CSS + assets — so a replica can match the original instead of approximating it.
 
 ## What it extracts
 
@@ -19,9 +19,18 @@ JavaScript-rendered pages are supported. By default, the analyzer also scrolls t
 | --- | --- |
 | `analyze_site` | Analyze a live `http://` or `https://` website. |
 | `analyze_html` | Render supplied HTML and optional CSS without making external requests. |
-| `inspect_component` | Inspect the elements matching a CSS selector on a live website. |
+| `inspect_component` | Inspect the elements matching a CSS selector on a live website. Also captures `:hover`, `:focus`, and `:active` computed styles (Chromium, via CDP) so interactive states can be reproduced. |
+| `capture_screenshot` | Return a screenshot the client can look at: viewport, full page, or a single element by selector. Optionally saves the image to disk. |
+| `extract_assets` | Download the real images, background images, inline SVG icons/logos, videos, favicons, and web fonts into a local `assets/` folder with a `manifest.json` mapping each file to where it appears. Lets a replica reuse the exact original assets instead of re-drawing them. |
+| `extract_animations` | Extract `@keyframes`, per-element `animation`/`transition` settings, detected animation libraries (GSAP, Framer Motion, AOS, Lottie, CSS scroll-driven), and scroll-triggered reveal effects captured by diffing styles before and after scrolling. |
+| `extract_layout` | Return a simplified DOM tree with only layout-relevant computed styles per node (flex/grid, sizing, spacing, positioning) and section labels — how the page is structured, not just its tokens. |
+| `clone_section` | Return a self-contained copy of one section: cleaned HTML (scripts/handlers stripped, inline SVG preserved), scoped CSS matching that subtree plus the `@keyframes`/`@font-face` it depends on, its assets, and a screenshot. With `outputDir`, assets are downloaded and URLs rewritten to relative paths so the snippet renders standalone. |
 
-All tools return both JSON text and MCP structured content.
+All tools return JSON text and MCP structured content. `capture_screenshot` and `clone_section` additionally return the screenshot as an MCP image content block.
+
+### Tools that write files
+
+`extract_assets`, `clone_section` (with `outputDir`), and `capture_screenshot` (with `outputPath`) write to the local filesystem, so they are not marked read-only. Every downloaded asset URL is re-checked against the same SSRF guard as the initial navigation.
 
 ## Install
 
@@ -150,6 +159,9 @@ The browser integration test runs when `CHROME_EXECUTABLE_PATH` is set. The rema
 - Content that appears only after a user-specific interaction may require a separate browser automation step before analysis.
 - Computed styles remain available when cross-origin stylesheet rules are inaccessible. Raw CSS variables are additionally recovered from readable stylesheet responses when possible.
 - Component recognition is semantic and heuristic. `inspect_component` provides the exact follow-up data when a family needs closer analysis.
+- Downloaded assets are the original copyrighted files. Reuse them only where you have the right to; `extract_assets` is a copy tool, not a licensing check.
+- `extract_animations` reports scroll reveals by diffing computed styles before and after scrolling. It captures the visible start/end state of an effect, not the exact JS timeline that drives it; the detected library name tells you how to reproduce it.
+- Interaction states in `inspect_component` are captured via Chromium DevTools Protocol and are therefore Chromium-only.
 
 ## License
 

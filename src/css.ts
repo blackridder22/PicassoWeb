@@ -35,6 +35,93 @@ export function extractCssVariables(cssTexts: string[]): CssVariable[] {
   return [...variables.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+export interface ParsedKeyframes {
+  name: string;
+  frames: Array<{ offset: string; styles: Record<string, string> }>;
+}
+
+function parseDeclarations(block: string): Record<string, string> {
+  const styles: Record<string, string> = {};
+  for (const part of block.split(";")) {
+    const index = part.indexOf(":");
+    if (index === -1) continue;
+    const property = part.slice(0, index).trim();
+    const value = part.slice(index + 1).trim();
+    if (property && value) styles[property] = value;
+  }
+  return styles;
+}
+
+/**
+ * Regex-parse `@keyframes` blocks from raw stylesheet text. Used as a fallback for
+ * cross-origin sheets whose `cssRules` are unreadable through the CSSOM.
+ */
+export function extractKeyframes(cssTexts: string[]): ParsedKeyframes[] {
+  const byName = new Map<string, ParsedKeyframes>();
+  const rule = /@(?:-webkit-)?keyframes\s+([\w-]+)\s*\{/gi;
+
+  for (const cssText of cssTexts) {
+    const css = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+    let match: RegExpExecArray | null;
+    while ((match = rule.exec(css))) {
+      const name = match[1]!;
+      // Walk from the opening brace to its matching close, tracking nesting depth.
+      let depth = 1;
+      let index = rule.lastIndex;
+      const start = index;
+      while (index < css.length && depth > 0) {
+        const char = css[index];
+        if (char === "{") depth += 1;
+        else if (char === "}") depth -= 1;
+        index += 1;
+      }
+      const body = css.slice(start, index - 1);
+      const frames: ParsedKeyframes["frames"] = [];
+      const frameRule = /([^{}]+)\{([^{}]*)\}/g;
+      let frameMatch: RegExpExecArray | null;
+      while ((frameMatch = frameRule.exec(body))) {
+        const offset = frameMatch[1]!.trim();
+        const styles = parseDeclarations(frameMatch[2]!);
+        if (offset && Object.keys(styles).length) frames.push({ offset, styles });
+      }
+      if (frames.length && !byName.has(name)) byName.set(name, { name, frames });
+      rule.lastIndex = index;
+    }
+  }
+
+  return [...byName.values()];
+}
+
+/**
+ * Regex-parse `@font-face` `src` URLs from raw stylesheet text. Relative URLs are
+ * resolved against `baseUrl` when supplied.
+ */
+export function extractFontFaceUrls(cssTexts: string[], baseUrl?: string): string[] {
+  const urls = new Set<string>();
+  const faceRule = /@font-face\s*\{([^{}]*)\}/gi;
+  const urlRef = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
+
+  for (const cssText of cssTexts) {
+    const css = cssText.replace(/\/\*[\s\S]*?\*\//g, "");
+    let faceMatch: RegExpExecArray | null;
+    while ((faceMatch = faceRule.exec(css))) {
+      const block = faceMatch[1]!;
+      let urlMatch: RegExpExecArray | null;
+      while ((urlMatch = urlRef.exec(block))) {
+        const raw = urlMatch[2]!.trim();
+        if (!raw || raw.startsWith("data:")) continue;
+        try {
+          urls.add(baseUrl ? new URL(raw, baseUrl).href : new URL(raw).href);
+        } catch {
+          // Unresolvable relative URL without a base; skip.
+        }
+      }
+    }
+  }
+
+  return [...urls];
+}
+
 export function mergeCssVariables(
   inPage: CssVariable[],
   external: CssVariable[],

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { classifyCssVariable, extractCssVariables, mergeCssVariables } from "../src/css.js";
+import {
+  classifyCssVariable,
+  extractCssVariables,
+  extractFontFaceUrls,
+  extractKeyframes,
+  mergeCssVariables,
+} from "../src/css.js";
 
 describe("CSS variable extraction", () => {
   it("extracts and classifies design tokens", () => {
@@ -34,5 +40,64 @@ describe("CSS variable extraction", () => {
 
   it("falls back to other for an unknown token", () => {
     expect(classifyCssVariable("--duration-fast", "120ms")).toBe("other");
+  });
+});
+
+describe("@keyframes extraction", () => {
+  it("parses named keyframe blocks with their frames", () => {
+    const frames = extractKeyframes([
+      `
+        /* comment { not a frame } */
+        @keyframes fade-in {
+          from { opacity: 0; transform: translateY(20px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        @-webkit-keyframes spin {
+          0% { transform: rotate(0deg); }
+          100% { transform: rotate(360deg); }
+        }
+      `,
+    ]);
+
+    const fade = frames.find((frame) => frame.name === "fade-in");
+    expect(fade?.frames).toEqual([
+      { offset: "from", styles: { opacity: "0", transform: "translateY(20px)" } },
+      { offset: "to", styles: { opacity: "1", transform: "translateY(0)" } },
+    ]);
+    expect(frames.find((frame) => frame.name === "spin")?.frames).toHaveLength(2);
+  });
+
+  it("dedupes keyframes by name", () => {
+    const frames = extractKeyframes([
+      "@keyframes pulse { 0% { opacity: .5 } }",
+      "@keyframes pulse { 0% { opacity: 1 } }",
+    ]);
+    expect(frames).toHaveLength(1);
+    expect(frames[0]?.frames[0]?.styles.opacity).toBe(".5");
+  });
+});
+
+describe("@font-face URL extraction", () => {
+  it("collects and resolves src URLs against a base", () => {
+    const urls = extractFontFaceUrls(
+      [
+        `@font-face {
+          font-family: "Inter";
+          src: url("/fonts/inter.woff2") format("woff2"), url("./inter.woff") format("woff");
+        }`,
+      ],
+      "https://example.com/assets/style.css",
+    );
+    expect(urls).toEqual([
+      "https://example.com/fonts/inter.woff2",
+      "https://example.com/assets/inter.woff",
+    ]);
+  });
+
+  it("ignores data: URIs", () => {
+    const urls = extractFontFaceUrls([
+      "@font-face { src: url(data:font/woff2;base64,AAAA) format('woff2'); }",
+    ]);
+    expect(urls).toEqual([]);
   });
 });

@@ -1,11 +1,16 @@
 import type {
   AnalyzeOptions,
+  AssetRef,
   ColorUsage,
   ComponentInspection,
   ComponentSummary,
   CssVariable,
   DesignPrimitives,
+  ElementMotion,
   FontSummary,
+  KeyframeAnimation,
+  LayoutNode,
+  ScrollReveal,
   TextStyleSummary,
 } from "./types.js";
 
@@ -487,4 +492,661 @@ export function inspectComponentInPage(input: {
       };
     }),
   };
+}
+
+// NOTE: each `page.evaluate` callback below is serialized and runs in the browser in
+// isolation — it cannot reference module-scope helpers, so `selectorFor` is defined
+// inline inside every pass.
+
+export interface AssetSnapshot {
+  assets: AssetRef[];
+  inlineSvgs: Array<{ selector: string; markup: string }>;
+  warnings: string[];
+}
+
+export function extractAssetsInPage(options: {
+  maxAssets: number;
+  maxSvgBytes: number;
+  types: string[];
+}): AssetSnapshot {
+  const selectorFor = (element: Element): string => {
+    if (element.id) return `#${CSS.escape(element.id)}`;
+    const parts: string[] = [];
+    let current: Element | null = element;
+    while (current && current !== document.documentElement && parts.length < 5) {
+      const cur: Element = current;
+      let part = cur.tagName.toLowerCase();
+      const classes = [...cur.classList].filter((name) => name.length <= 48 && !/[{}[\]]/.test(name)).slice(0, 2);
+      if (classes.length) part += classes.map((name) => `.${CSS.escape(name)}`).join("");
+      else if (cur.parentElement) {
+        const siblings = [...cur.parentElement.children].filter((sibling) => sibling.tagName === cur.tagName);
+        if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(cur) + 1})`;
+      }
+      parts.unshift(part);
+      current = cur.parentElement;
+    }
+    return parts.join(" > ");
+  };
+  const warnings: string[] = [];
+  const assets: AssetRef[] = [];
+  const inlineSvgs: AssetSnapshot["inlineSvgs"] = [];
+  const seen = new Set<string>();
+  const want = (type: string): boolean => options.types.length === 0 || options.types.includes(type);
+
+  const push = (asset: AssetRef): void => {
+    if (assets.length >= options.maxAssets) return;
+    const key = `${asset.type}|${asset.url ?? asset.inlineSvg ?? ""}|${asset.selector}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    assets.push(asset);
+  };
+
+  const parseSrcset = (value: string): string[] =>
+    value
+      .split(",")
+      .map((part) => part.trim().split(/\s+/)[0])
+      .filter((url): url is string => Boolean(url));
+
+  const resolve = (raw: string): string | null => {
+    try {
+      return new URL(raw, document.baseURI).href;
+    } catch {
+      return null;
+    }
+  };
+
+  if (want("image")) {
+    for (const img of Array.from(document.images)) {
+      const selector = selectorFor(img);
+      const src = img.currentSrc || img.src;
+      if (src && !src.startsWith("data:")) {
+        const rect = img.getBoundingClientRect();
+        const width = img.naturalWidth || Math.round(rect.width);
+        const height = img.naturalHeight || Math.round(rect.height);
+        push({
+          type: "image",
+          url: src,
+          selector,
+          ...(img.alt ? { alt: img.alt } : {}),
+          ...(width ? { width } : {}),
+          ...(height ? { height } : {}),
+        });
+      }
+      for (const candidate of parseSrcset(img.getAttribute("srcset") ?? "")) {
+        const url = resolve(candidate);
+        if (url && !url.startsWith("data:")) push({ type: "image", url, selector, ...(img.alt ? { alt: img.alt } : {}) });
+      }
+    }
+    for (const source of Array.from(document.querySelectorAll("picture source"))) {
+      const selector = selectorFor(source);
+      for (const candidate of parseSrcset(source.getAttribute("srcset") ?? "")) {
+        const url = resolve(candidate);
+        if (url && !url.startsWith("data:")) push({ type: "image", url, selector });
+      }
+    }
+  }
+
+  if (want("background")) {
+    const elements = Array.from(document.querySelectorAll<HTMLElement>("*")).slice(0, 4_000);
+    for (const element of elements) {
+      const backgroundImage = getComputedStyle(element).backgroundImage;
+      if (!backgroundImage || backgroundImage === "none") continue;
+      for (const match of backgroundImage.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)) {
+        const raw = match[2]?.trim();
+        if (!raw || raw.startsWith("data:")) continue;
+        const url = resolve(raw);
+        if (url) push({ type: "background", url, selector: selectorFor(element) });
+      }
+    }
+  }
+
+  if (want("video")) {
+    for (const video of Array.from(document.querySelectorAll<HTMLVideoElement>("video"))) {
+      const selector = selectorFor(video);
+      const src = video.currentSrc || video.getAttribute("src") || "";
+      const resolved = src ? resolve(src) : null;
+      const poster = video.getAttribute("poster");
+      const posterUrl = poster ? resolve(poster) : null;
+      if (resolved && !resolved.startsWith("data:")) {
+        push({ type: "video", url: resolved, selector, ...(posterUrl ? { poster: posterUrl } : {}) });
+      }
+      for (const source of Array.from(video.querySelectorAll("source"))) {
+        const url = resolve(source.getAttribute("src") ?? "");
+        if (url && !url.startsWith("data:")) push({ type: "video", url, selector });
+      }
+    }
+  }
+
+  if (want("svg")) {
+    for (const svg of Array.from(document.querySelectorAll("svg"))) {
+      if (svg.closest("svg") !== svg) continue; // top-level SVGs only
+      const markup = svg.outerHTML;
+      if (markup.length > options.maxSvgBytes) continue;
+      inlineSvgs.push({ selector: selectorFor(svg), markup });
+    }
+  }
+
+  if (want("favicon")) {
+    for (const link of Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"], link[rel="apple-touch-icon"]'))) {
+      const url = resolve(link.getAttribute("href") ?? "");
+      if (url && !url.startsWith("data:")) push({ type: "favicon", url, selector: selectorFor(link) });
+    }
+    const ogImage = document.querySelector<HTMLMetaElement>('meta[property="og:image"]')?.content;
+    if (ogImage) {
+      const url = resolve(ogImage);
+      if (url) push({ type: "favicon", url, selector: 'meta[property="og:image"]' });
+    }
+  }
+
+  if (want("font")) {
+    let inaccessible = 0;
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules: CSSRuleList;
+      try {
+        rules = sheet.cssRules;
+      } catch {
+        inaccessible += 1;
+        continue;
+      }
+      for (const rule of Array.from(rules)) {
+        if (rule.constructor.name !== "CSSFontFaceRule" && !(rule.type === 5)) continue;
+        const src = (rule as CSSFontFaceRule).style?.getPropertyValue("src") ?? "";
+        for (const match of src.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)) {
+          const raw = match[2]?.trim();
+          if (!raw || raw.startsWith("data:")) continue;
+          let url: string | null = null;
+          try {
+            url = new URL(raw, sheet.href ?? document.baseURI).href;
+          } catch {
+            url = null;
+          }
+          if (url) push({ type: "font", url, selector: "@font-face" });
+        }
+      }
+    }
+    if (inaccessible > 0) {
+      warnings.push(`${inaccessible} cross-origin stylesheet(s) were unreadable; some @font-face URLs may be missing.`);
+    }
+  }
+
+  return { assets, inlineSvgs, warnings };
+}
+
+export interface AnimationSnapshot {
+  keyframes: KeyframeAnimation[];
+  animatedElements: ElementMotion[];
+  scrollReveals: ScrollReveal[];
+  libraries: Array<{ name: string; evidence: string; selectors: string[] }>;
+  warnings: string[];
+}
+
+export async function extractAnimationsInPage(options: {
+  maxElements: number;
+  includeScrollEffects: boolean;
+  maxScrolls: number;
+}): Promise<AnimationSnapshot> {
+  const selectorFor = (element: Element): string => {
+    if (element.id) return `#${CSS.escape(element.id)}`;
+    const parts: string[] = [];
+    let current: Element | null = element;
+    while (current && current !== document.documentElement && parts.length < 5) {
+      const cur: Element = current;
+      let part = cur.tagName.toLowerCase();
+      const classes = [...cur.classList].filter((name) => name.length <= 48 && !/[{}[\]]/.test(name)).slice(0, 2);
+      if (classes.length) part += classes.map((name) => `.${CSS.escape(name)}`).join("");
+      else if (cur.parentElement) {
+        const siblings = [...cur.parentElement.children].filter((sibling) => sibling.tagName === cur.tagName);
+        if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(cur) + 1})`;
+      }
+      parts.unshift(part);
+      current = cur.parentElement;
+    }
+    return parts.join(" > ");
+  };
+  const warnings: string[] = [];
+
+  // 1. @keyframes via CSSOM (raw-CSS fallback handled in Node for cross-origin sheets).
+  const keyframes: KeyframeAnimation[] = [];
+  const keyframeNames = new Set<string>();
+  let inaccessibleSheets = 0;
+  const walk = (rules: CSSRuleList): void => {
+    for (const rule of Array.from(rules)) {
+      if (rule.constructor.name === "CSSKeyframesRule" || rule.type === 7) {
+        const kf = rule as CSSKeyframesRule;
+        if (keyframeNames.has(kf.name)) continue;
+        keyframeNames.add(kf.name);
+        const frames = Array.from(kf.cssRules).map((frame) => {
+          const frameRule = frame as CSSKeyframeRule;
+          const styles: Record<string, string> = {};
+          for (let i = 0; i < frameRule.style.length; i += 1) {
+            const property = frameRule.style[i]!;
+            styles[property] = frameRule.style.getPropertyValue(property);
+          }
+          return { offset: frameRule.keyText, styles };
+        });
+        keyframes.push({ name: kf.name, frames });
+      } else if ("cssRules" in rule) {
+        try {
+          walk((rule as CSSGroupingRule).cssRules);
+        } catch {
+          // Ignore inaccessible nested rules.
+        }
+      }
+    }
+  };
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      walk(sheet.cssRules);
+    } catch {
+      inaccessibleSheets += 1;
+    }
+  }
+  if (inaccessibleSheets > 0) {
+    warnings.push(`${inaccessibleSheets} cross-origin stylesheet(s) had unreadable @keyframes; a raw-CSS fallback was attempted.`);
+  }
+
+  // 2. Per-element animation and transition longhands (non-default values only).
+  const elements = Array.from(document.querySelectorAll<HTMLElement>("*")).slice(0, options.maxElements);
+  const animatedElements: ElementMotion[] = [];
+  const splitList = (value: string): string[] => (value ? value.split(",").map((part) => part.trim()) : []);
+  for (const element of elements) {
+    const style = getComputedStyle(element);
+    const names = splitList(style.animationName).filter((name) => name && name !== "none");
+    const transitionProps = splitList(style.transitionProperty).filter((property) => property && property !== "all" && property !== "none");
+    const transitionDurations = splitList(style.transitionDuration);
+    const hasTransition = transitionDurations.some((duration) => duration && duration !== "0s");
+    if (!names.length && !(hasTransition && transitionProps.length)) continue;
+
+    const durations = splitList(style.animationDuration);
+    const timings = splitList(style.animationTimingFunction);
+    const delays = splitList(style.animationDelay);
+    const iterations = splitList(style.animationIterationCount);
+    const directions = splitList(style.animationDirection);
+    const fills = splitList(style.animationFillMode);
+    const animations = names.map((name, index) => ({
+      name,
+      duration: durations[index] ?? durations[0] ?? "",
+      timingFunction: timings[index] ?? timings[0] ?? "",
+      delay: delays[index] ?? delays[0] ?? "",
+      iterationCount: iterations[index] ?? iterations[0] ?? "",
+      direction: directions[index] ?? directions[0] ?? "",
+      fillMode: fills[index] ?? fills[0] ?? "",
+    }));
+
+    const tDurations = splitList(style.transitionDuration);
+    const tTimings = splitList(style.transitionTimingFunction);
+    const tDelays = splitList(style.transitionDelay);
+    const transitions = transitionProps.map((property, index) => ({
+      property,
+      duration: tDurations[index] ?? tDurations[0] ?? "",
+      timingFunction: tTimings[index] ?? tTimings[0] ?? "",
+      delay: tDelays[index] ?? tDelays[0] ?? "",
+    }));
+
+    if (animatedElements.length < 400) {
+      animatedElements.push({ selector: selectorFor(element), animations, transitions });
+    }
+  }
+
+  // 3. Animation-library detection.
+  const libraries: AnimationSnapshot["libraries"] = [];
+  const globalWindow = window as unknown as Record<string, unknown>;
+  const collectSelectors = (selector: string, limit = 8): string[] => {
+    try {
+      return Array.from(document.querySelectorAll(selector)).slice(0, limit).map((element) => selectorFor(element));
+    } catch {
+      return [];
+    }
+  };
+  if (globalWindow.gsap || globalWindow.TweenMax || globalWindow.ScrollTrigger) {
+    libraries.push({ name: "GSAP", evidence: "window.gsap / ScrollTrigger present", selectors: [] });
+  }
+  const framerNodes = collectSelectors("[data-framer-name], [data-framer-component-type]");
+  if (framerNodes.length || globalWindow.__framer__ || document.querySelector("[data-framer-appear-id]")) {
+    libraries.push({ name: "Framer Motion", evidence: "data-framer-* attributes present", selectors: framerNodes });
+  }
+  const aosNodes = collectSelectors("[data-aos]");
+  if (aosNodes.length || globalWindow.AOS) {
+    libraries.push({ name: "AOS", evidence: "data-aos attributes present", selectors: aosNodes });
+  }
+  const lottieNodes = collectSelectors("lottie-player, dotlottie-player, [data-animation-path]");
+  if (lottieNodes.length || globalWindow.lottie || globalWindow.bodymovin) {
+    libraries.push({ name: "Lottie", evidence: "lottie player elements or global present", selectors: lottieNodes });
+  }
+  // CSS scroll-driven animations: only flag on non-default timeline values. Note that
+  // `animation-timeline` computes to "auto" by default, so it must be excluded from the
+  // "any element uses it" check to avoid a false positive on every page.
+  const isDefaultTimeline = (value: string): boolean => value === "" || value === "none" || value === "auto" || value === "normal";
+  const timelineNodes = elements
+    .filter((element) => {
+      const style = getComputedStyle(element);
+      return (
+        !isDefaultTimeline(style.getPropertyValue("scroll-timeline-name")) ||
+        !isDefaultTimeline(style.getPropertyValue("view-timeline-name")) ||
+        !isDefaultTimeline(style.getPropertyValue("animation-timeline"))
+      );
+    })
+    .slice(0, 8)
+    .map((element) => selectorFor(element));
+  if (timelineNodes.length) {
+    libraries.push({ name: "CSS Scroll-driven animations", evidence: "scroll-timeline / view-timeline / animation-timeline in use", selectors: timelineNodes });
+  }
+
+  // 4. Scroll-reveal capture: compare initial vs. post-scroll motion styles.
+  const scrollReveals: ScrollReveal[] = [];
+  if (options.includeScrollEffects) {
+    const revealProps = ["opacity", "transform", "clip-path", "visibility", "filter"] as const;
+    const candidates = elements
+      .filter((element) => {
+        const style = getComputedStyle(element);
+        return (
+          element.hasAttribute("data-aos") ||
+          element.hasAttribute("data-framer-appear-id") ||
+          Number(style.opacity) < 1 ||
+          (style.transform !== "none" && style.transform !== "matrix(1, 0, 0, 1, 0, 0)") ||
+          style.transitionDuration !== "0s"
+        );
+      })
+      .slice(0, 300);
+    const record = (element: Element): Record<string, string> => {
+      const style = getComputedStyle(element);
+      const snap: Record<string, string> = {};
+      for (const property of revealProps) snap[property] = style.getPropertyValue(property);
+      return snap;
+    };
+    const initial = candidates.map((element) => ({ element, styles: record(element) }));
+
+    const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    for (let index = 0; index < options.maxScrolls; index += 1) {
+      const before = window.scrollY;
+      window.scrollBy(0, Math.max(300, Math.floor(window.innerHeight * 0.8)));
+      await pause(140);
+      const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+      if (atBottom || window.scrollY === before) break;
+    }
+    await pause(200);
+
+    for (const { element, styles } of initial) {
+      const final = record(element);
+      const changed = revealProps.some((property) => final[property] !== styles[property]);
+      if (changed && scrollReveals.length < 200) {
+        scrollReveals.push({ selector: selectorFor(element), initial: styles, final });
+      }
+    }
+    window.scrollTo(0, 0);
+    await pause(60);
+  }
+
+  return { keyframes, animatedElements, scrollReveals, libraries, warnings };
+}
+
+export function extractLayoutInPage(options: {
+  rootSelector: string;
+  maxDepth: number;
+  maxNodes: number;
+}): { root: LayoutNode | null; nodeCount: number; truncated: boolean; warnings: string[] } {
+  const selectorFor = (element: Element): string => {
+    if (element.id) return `#${CSS.escape(element.id)}`;
+    const parts: string[] = [];
+    let current: Element | null = element;
+    while (current && current !== document.documentElement && parts.length < 5) {
+      const cur: Element = current;
+      let part = cur.tagName.toLowerCase();
+      const classes = [...cur.classList].filter((name) => name.length <= 48 && !/[{}[\]]/.test(name)).slice(0, 2);
+      if (classes.length) part += classes.map((name) => `.${CSS.escape(name)}`).join("");
+      else if (cur.parentElement) {
+        const siblings = [...cur.parentElement.children].filter((sibling) => sibling.tagName === cur.tagName);
+        if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(cur) + 1})`;
+      }
+      parts.unshift(part);
+      current = cur.parentElement;
+    }
+    return parts.join(" > ");
+  };
+  const warnings: string[] = [];
+  let root: Element | null;
+  try {
+    root = document.querySelector(options.rootSelector);
+  } catch (error) {
+    return { root: null, nodeCount: 0, truncated: false, warnings: [`Invalid rootSelector: ${error instanceof Error ? error.message : String(error)}`] };
+  }
+  if (!root) return { root: null, nodeCount: 0, truncated: false, warnings: [`No element matched rootSelector "${options.rootSelector}".`] };
+
+  const layoutProps = [
+    "display", "position", "flex-direction", "justify-content", "align-items", "flex-wrap",
+    "gap", "grid-template-columns", "grid-template-rows", "width", "height", "max-width",
+    "padding", "margin", "overflow", "z-index",
+  ];
+  const sectionType = (element: Element): string | undefined => {
+    const tag = element.tagName.toLowerCase();
+    const identity = `${element.id} ${element.className}`.toLowerCase();
+    if (tag === "header" || /header|navbar|topbar/.test(identity)) return "header";
+    if (tag === "footer" || /footer/.test(identity)) return "footer";
+    if (tag === "nav") return "navigation";
+    if (/\bhero\b|masthead|banner/.test(identity)) return "hero";
+    if (/feature|benefit/.test(identity)) return "features";
+    if (/pricing/.test(identity)) return "pricing";
+    if (/testimonial|review/.test(identity)) return "testimonials";
+    if (/\bcta\b|call-to-action/.test(identity)) return "cta";
+    if (tag === "section" || tag === "main" || tag === "article") return "section";
+    return undefined;
+  };
+
+  let nodeCount = 0;
+  let truncated = false;
+  const isVisible = (element: Element): boolean => {
+    const style = getComputedStyle(element);
+    return style.display !== "none" && style.visibility !== "hidden" && element.getClientRects().length > 0;
+  };
+
+  const build = (element: Element, depth: number): LayoutNode | null => {
+    if (nodeCount >= options.maxNodes) {
+      truncated = true;
+      return null;
+    }
+    nodeCount += 1;
+    const style = getComputedStyle(element);
+    const rect = element.getBoundingClientRect();
+    const styles: Record<string, string> = {};
+    for (const property of layoutProps) {
+      const value = style.getPropertyValue(property);
+      if (value && value !== "none" && value !== "normal" && value !== "auto" && value !== "0px") styles[property] = value;
+    }
+    const classes = [...element.classList].slice(0, 6);
+    const role = element.getAttribute("role") ?? undefined;
+    const section = sectionType(element);
+    const ownText = [...element.childNodes]
+      .filter((node) => node.nodeType === Node.TEXT_NODE)
+      .map((node) => node.textContent?.trim() ?? "")
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .slice(0, 120);
+
+    const node: LayoutNode = {
+      tag: element.tagName.toLowerCase(),
+      ...(element.id ? { id: element.id } : {}),
+      ...(classes.length ? { classes } : {}),
+      ...(role ? { role } : {}),
+      ...(section ? { section } : {}),
+      ...(ownText ? { text: ownText } : {}),
+      bounds: {
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      },
+      styles,
+    };
+
+    if (depth < options.maxDepth) {
+      const children: LayoutNode[] = [];
+      for (const child of Array.from(element.children)) {
+        if (!isVisible(child)) continue;
+        const built = build(child, depth + 1);
+        if (built) children.push(built);
+      }
+      // Collapse single passthrough wrappers that add no layout information.
+      if (children.length === 1 && Object.keys(styles).length <= 1 && !section && !ownText) {
+        return children[0]!;
+      }
+      if (children.length) node.children = children;
+    }
+    return node;
+  };
+
+  const built = build(root, 0);
+  return { root: built, nodeCount, truncated, warnings };
+}
+
+export interface SectionSnapshot {
+  found: boolean;
+  html: string;
+  css: string;
+  assetRefs: AssetRef[];
+  warnings: string[];
+}
+
+export function collectSectionInPage(input: { selector: string }): SectionSnapshot {
+  const selectorFor = (element: Element): string => {
+    if (element.id) return `#${CSS.escape(element.id)}`;
+    const parts: string[] = [];
+    let current: Element | null = element;
+    while (current && current !== document.documentElement && parts.length < 5) {
+      const cur: Element = current;
+      let part = cur.tagName.toLowerCase();
+      const classes = [...cur.classList].filter((name) => name.length <= 48 && !/[{}[\]]/.test(name)).slice(0, 2);
+      if (classes.length) part += classes.map((name) => `.${CSS.escape(name)}`).join("");
+      else if (cur.parentElement) {
+        const siblings = [...cur.parentElement.children].filter((sibling) => sibling.tagName === cur.tagName);
+        if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(cur) + 1})`;
+      }
+      parts.unshift(part);
+      current = cur.parentElement;
+    }
+    return parts.join(" > ");
+  };
+  const warnings: string[] = [];
+  let target: Element | null;
+  try {
+    target = document.querySelector(input.selector);
+  } catch (error) {
+    return { found: false, html: "", css: "", assetRefs: [], warnings: [`Invalid selector: ${error instanceof Error ? error.message : String(error)}`] };
+  }
+  if (!target) return { found: false, html: "", css: "", assetRefs: [], warnings: [`No element matched "${input.selector}".`] };
+
+  const subtree = [target, ...Array.from(target.querySelectorAll("*"))];
+
+  // Cleaned HTML: drop scripts and event-handler / framework-runtime attributes.
+  const clone = target.cloneNode(true) as Element;
+  for (const script of Array.from(clone.querySelectorAll("script, noscript"))) script.remove();
+  const stripAttrs = (element: Element): void => {
+    for (const attribute of Array.from(element.attributes)) {
+      if (/^on/i.test(attribute.name)) element.removeAttribute(attribute.name);
+    }
+    for (const child of Array.from(element.children)) stripAttrs(child);
+  };
+  stripAttrs(clone);
+  const html = clone.outerHTML.slice(0, 200_000);
+
+  // Scoped CSS: keep rules whose selector matches any element in the subtree, plus
+  // the @keyframes / @font-face they depend on.
+  const cssParts: string[] = [];
+  const keyframeNames = new Set<string>();
+  const usedAnimationNames = new Set<string>();
+  let inaccessible = 0;
+  const matchesSubtree = (selectorText: string): boolean => {
+    for (const single of selectorText.split(",")) {
+      const cleaned = single.replace(/::?[a-z-]+(\([^)]*\))?/gi, "").trim();
+      if (!cleaned) continue;
+      try {
+        if (subtree.some((element) => element.matches(cleaned))) return true;
+      } catch {
+        // Unsupported selector for matches(); ignore.
+      }
+    }
+    return false;
+  };
+  const visit = (rules: CSSRuleList): void => {
+    for (const rule of Array.from(rules)) {
+      const name = rule.constructor.name;
+      if (name === "CSSStyleRule") {
+        const styleRule = rule as CSSStyleRule;
+        if (matchesSubtree(styleRule.selectorText)) {
+          cssParts.push(styleRule.cssText);
+          const animation = styleRule.style.animationName || styleRule.style.getPropertyValue("animation-name");
+          for (const part of animation.split(",")) {
+            const trimmed = part.trim();
+            if (trimmed && trimmed !== "none") usedAnimationNames.add(trimmed);
+          }
+        }
+      } else if (name === "CSSKeyframesRule") {
+        keyframeNames.add((rule as CSSKeyframesRule).name);
+      } else if (name === "CSSFontFaceRule") {
+        cssParts.push(rule.cssText);
+      } else if ("cssRules" in rule) {
+        try {
+          visit((rule as CSSGroupingRule).cssRules);
+        } catch {
+          inaccessible += 1;
+        }
+      }
+    }
+  };
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      visit(sheet.cssRules);
+    } catch {
+      inaccessible += 1;
+    }
+  }
+  // Append referenced @keyframes.
+  for (const sheet of Array.from(document.styleSheets)) {
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue;
+    }
+    for (const rule of Array.from(rules)) {
+      if (rule.constructor.name === "CSSKeyframesRule" && usedAnimationNames.has((rule as CSSKeyframesRule).name)) {
+        cssParts.push(rule.cssText);
+      }
+    }
+  }
+  if (inaccessible > 0) warnings.push(`${inaccessible} cross-origin stylesheet(s) could not be included in the scoped CSS.`);
+
+  // Asset references within the subtree (images, backgrounds, inline SVG).
+  const assetRefs: AssetRef[] = [];
+  const seen = new Set<string>();
+  const pushRef = (ref: AssetRef): void => {
+    const key = `${ref.type}|${ref.url ?? ""}|${ref.selector}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    assetRefs.push(ref);
+  };
+  const resolve = (raw: string): string | null => {
+    try {
+      return new URL(raw, document.baseURI).href;
+    } catch {
+      return null;
+    }
+  };
+  for (const element of subtree) {
+    if (element instanceof HTMLImageElement) {
+      const src = element.currentSrc || element.src;
+      if (src && !src.startsWith("data:")) pushRef({ type: "image", url: src, selector: selectorFor(element), ...(element.alt ? { alt: element.alt } : {}) });
+    }
+    const background = getComputedStyle(element).backgroundImage;
+    if (background && background !== "none") {
+      for (const match of background.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)) {
+        const raw = match[2]?.trim();
+        if (raw && !raw.startsWith("data:")) {
+          const url = resolve(raw);
+          if (url) pushRef({ type: "background", url, selector: selectorFor(element) });
+        }
+      }
+    }
+  }
+
+  return { found: true, html, css: cssParts.join("\n\n"), assetRefs, warnings };
 }

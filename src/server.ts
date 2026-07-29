@@ -30,6 +30,16 @@ function textResult(value: unknown) {
   };
 }
 
+function imageResult(value: unknown, images: Array<{ mimeType: string; data: string }>) {
+  return {
+    content: [
+      ...images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType })),
+      { type: "text" as const, text: JSON.stringify(value, null, 2) },
+    ],
+    structuredContent: { result: value },
+  };
+}
+
 function errorResult(error: unknown) {
   return {
     isError: true as const,
@@ -139,6 +149,7 @@ export function createServer(analyzer = new DesignAnalyzer()): {
         url: z.url().describe("Absolute http:// or https:// URL to inspect."),
         selector: z.string().min(1).max(1_000).describe("CSS selector for the component, for example '.pricing-card' or 'header nav'."),
         maxMatches: z.number().int().min(1).max(25).default(5).describe("Maximum matching elements to return in detail."),
+        includeStates: z.boolean().default(true).describe("Capture :hover, :focus, and :active computed styles via CDP (Chromium)."),
         ...viewportFields,
         ...navigationFields,
       },
@@ -156,6 +167,7 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           url: input.url,
           selector: input.selector,
           maxMatches: input.maxMatches,
+          includeStates: input.includeStates,
           timeoutMs: input.timeoutMs,
           waitUntil: input.waitUntil,
           viewport: { width: input.viewportWidth, height: input.viewportHeight },
@@ -164,6 +176,217 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           autoScroll: input.autoScroll,
           maxScrolls: input.maxScrolls,
         });
+        return textResult(result);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "capture_screenshot",
+    {
+      title: "Capture website screenshot",
+      description:
+        "Open a website in Chromium and return a screenshot the agent can look at: the viewport, the full page, or a single element by selector. Optionally saves the image to disk.",
+      inputSchema: {
+        url: z.url().describe("Absolute http:// or https:// URL to capture."),
+        mode: z.enum(["viewport", "fullPage", "element"]).default("viewport").describe("What to capture."),
+        selector: z.string().min(1).max(1_000).optional().describe("CSS selector, required when mode is 'element'."),
+        outputPath: z.string().min(1).max(1_000).optional().describe("Absolute file path to also save the image to."),
+        maxHeightPx: z.number().int().min(1_000).max(20_000).default(8_000).describe("Full-page captures taller than this are clipped."),
+        ...viewportFields,
+        ...navigationFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.captureScreenshot({
+          url: input.url,
+          mode: input.mode,
+          selector: input.selector,
+          outputPath: input.outputPath,
+          maxHeightPx: input.maxHeightPx,
+          timeoutMs: input.timeoutMs,
+          waitUntil: input.waitUntil,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          userAgent: input.userAgent,
+          allowPrivateNetwork: input.allowPrivateNetwork,
+          autoScroll: input.autoScroll,
+          maxScrolls: input.maxScrolls,
+        });
+        const { data, ...meta } = result;
+        return imageResult(meta, [{ mimeType: result.mimeType, data }]);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "extract_assets",
+    {
+      title: "Extract website assets",
+      description:
+        "Download the real images, background images, inline SVG icons/logos, videos, favicons, and web fonts a website uses into a local folder, with a manifest.json mapping each file to where it appears. Lets a replica reuse the exact original assets instead of re-drawing them.",
+      inputSchema: {
+        url: z.url().describe("Absolute http:// or https:// URL to extract assets from."),
+        outputDir: z.string().min(1).max(1_000).describe("Absolute directory to write an 'assets/' folder and manifest.json into."),
+        types: z
+          .array(z.enum(["image", "svg", "font", "video", "favicon", "background"]))
+          .default([])
+          .describe("Asset types to include. Empty means all."),
+        maxAssets: z.number().int().min(1).max(2_000).default(200).describe("Maximum unique assets to download."),
+        maxBytesPerAsset: z.number().int().min(1_000).max(50_000_000).default(5_000_000).describe("Skip assets larger than this."),
+        maxSvgBytes: z.number().int().min(1_000).max(1_000_000).default(100_000).describe("Skip inline SVGs larger than this."),
+        ...viewportFields,
+        ...navigationFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.extractAssets({
+          url: input.url,
+          outputDir: input.outputDir,
+          types: input.types,
+          maxAssets: input.maxAssets,
+          maxBytesPerAsset: input.maxBytesPerAsset,
+          maxSvgBytes: input.maxSvgBytes,
+          timeoutMs: input.timeoutMs,
+          waitUntil: input.waitUntil,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          userAgent: input.userAgent,
+          allowPrivateNetwork: input.allowPrivateNetwork,
+          autoScroll: input.autoScroll,
+          maxScrolls: input.maxScrolls,
+        });
+        return textResult(result);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "extract_animations",
+    {
+      title: "Extract website animations",
+      description:
+        "Extract a website's motion design: @keyframes definitions, per-element animation and transition settings, detected animation libraries (GSAP, Framer Motion, AOS, Lottie, CSS scroll-driven), and scroll-triggered reveal effects captured by comparing styles before and after scrolling.",
+      inputSchema: {
+        url: z.url().describe("Absolute http:// or https:// URL to analyze."),
+        maxElements: z.number().int().min(100).max(10_000).default(2_500).describe("Maximum DOM elements to scan for motion styles."),
+        includeScrollEffects: z.boolean().default(true).describe("Scroll the page and report elements whose motion styles change on reveal."),
+        ...viewportFields,
+        ...navigationFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.extractAnimations({
+          url: input.url,
+          maxElements: input.maxElements,
+          includeScrollEffects: input.includeScrollEffects,
+          timeoutMs: input.timeoutMs,
+          waitUntil: input.waitUntil,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          userAgent: input.userAgent,
+          allowPrivateNetwork: input.allowPrivateNetwork,
+          autoScroll: input.autoScroll,
+          maxScrolls: input.maxScrolls,
+        });
+        return textResult(result);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "extract_layout",
+    {
+      title: "Extract website layout tree",
+      description:
+        "Return a simplified DOM tree of a page (or a subtree) with only layout-relevant computed styles per node (flex/grid, sizing, spacing, positioning) and section labels. Shows how the page is structured, not just its tokens.",
+      inputSchema: {
+        url: z.url().describe("Absolute http:// or https:// URL to analyze."),
+        rootSelector: z.string().min(1).max(1_000).default("body").describe("Selector for the subtree root."),
+        maxDepth: z.number().int().min(1).max(20).default(8).describe("Maximum tree depth to descend."),
+        maxNodes: z.number().int().min(10).max(4_000).default(400).describe("Maximum nodes to include."),
+        ...viewportFields,
+        ...navigationFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.extractLayout({
+          url: input.url,
+          rootSelector: input.rootSelector,
+          maxDepth: input.maxDepth,
+          maxNodes: input.maxNodes,
+          timeoutMs: input.timeoutMs,
+          waitUntil: input.waitUntil,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          userAgent: input.userAgent,
+          allowPrivateNetwork: input.allowPrivateNetwork,
+          autoScroll: input.autoScroll,
+          maxScrolls: input.maxScrolls,
+        });
+        return textResult(result);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "clone_section",
+    {
+      title: "Clone a website section",
+      description:
+        "Return a self-contained copy of one section: cleaned HTML (scripts/handlers stripped, inline SVG preserved), scoped CSS matching that subtree plus the @keyframes/@font-face it depends on, its assets, and a screenshot. With outputDir the assets are downloaded and URLs rewritten to relative paths, yielding a snippet that renders standalone.",
+      inputSchema: {
+        url: z.url().describe("Absolute http:// or https:// URL to clone from."),
+        selector: z.string().min(1).max(1_000).describe("CSS selector for the section to clone."),
+        outputDir: z.string().min(1).max(1_000).optional().describe("Absolute directory to download the section's assets into (URLs are rewritten to relative paths)."),
+        includeScreenshot: z.boolean().default(true).describe("Include a screenshot of the cloned section."),
+        maxAssets: z.number().int().min(1).max(2_000).default(200).describe("Maximum assets to download when outputDir is set."),
+        maxBytesPerAsset: z.number().int().min(1_000).max(50_000_000).default(5_000_000).describe("Skip assets larger than this."),
+        ...viewportFields,
+        ...navigationFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.cloneSection({
+          url: input.url,
+          selector: input.selector,
+          outputDir: input.outputDir,
+          includeScreenshot: input.includeScreenshot,
+          maxAssets: input.maxAssets,
+          maxBytesPerAsset: input.maxBytesPerAsset,
+          timeoutMs: input.timeoutMs,
+          waitUntil: input.waitUntil,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          userAgent: input.userAgent,
+          allowPrivateNetwork: input.allowPrivateNetwork,
+          autoScroll: input.autoScroll,
+          maxScrolls: input.maxScrolls,
+        });
+        if (result.screenshot) {
+          const { screenshot, ...rest } = result;
+          return imageResult(rest, [screenshot]);
+        }
         return textResult(result);
       } catch (error) {
         return errorResult(error);
