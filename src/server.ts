@@ -14,11 +14,15 @@ const extractionFields = {
   includeHidden: z.boolean().default(false).describe("Include elements hidden by CSS or layout."),
 };
 
-const navigationFields = {
+const navCoreFields = {
   timeoutMs: z.number().int().min(1_000).max(120_000).default(30_000).describe("Navigation timeout in milliseconds."),
   waitUntil: z.enum(["domcontentloaded", "load", "networkidle"]).default("domcontentloaded").describe("Page lifecycle event to await before extraction."),
   userAgent: z.string().min(1).max(500).optional().describe("Optional browser user-agent override."),
   allowPrivateNetwork: z.boolean().default(false).describe("Allow localhost and private-network URLs. Enable only for trusted sites."),
+};
+
+const navigationFields = {
+  ...navCoreFields,
   autoScroll: z.boolean().default(true).describe("Scroll through the page before extraction to trigger lazy-rendered content."),
   maxScrolls: z.number().int().min(1).max(50).default(20).describe("Maximum viewport-sized scroll steps when autoScroll is enabled."),
 };
@@ -53,7 +57,7 @@ export function createServer(analyzer = new DesignAnalyzer()): {
 } {
   const server = new McpServer({
     name: "picassoweb-mcp",
-    version: "0.8.0",
+    version: "0.9.0",
   });
 
   server.registerTool(
@@ -587,6 +591,133 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           const { screenshot, ...rest } = result;
           return imageResult(rest, [screenshot]);
         }
+        return textResult(result);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "capture_motion",
+    {
+      title: "Capture motion over time",
+      description:
+        "Capture how a page actually moves: a frame-strip of screenshots sampled over time after load, scroll, hover, or click, the Web Animations API inventory (element.animate/CSS animation/transition keyframes, timing, easing, play state), and per-frame numeric transform/opacity curves for animated elements. Catches JS-driven motion (GSAP, Framer Motion) that extract_animations cannot see statically.",
+      inputSchema: {
+        url: z.url().describe("Absolute http:// or https:// URL to capture motion from."),
+        trigger: z
+          .enum(["load", "scroll", "hover", "click"])
+          .default("load")
+          .describe("What starts the motion: page load (reloads and samples immediately), scrolling, or hover/click on a selector."),
+        selector: z.string().min(1).max(1_000).optional().describe("Required for hover/click; optional scroll target for the scroll trigger."),
+        samples: z.number().int().min(2).max(24).default(8).describe("Number of frames to capture."),
+        intervalMs: z.number().int().min(100).max(2_000).default(250).describe("Target milliseconds between frames."),
+        trackSelectors: z
+          .array(z.string().min(1).max(1_000))
+          .max(20)
+          .default([])
+          .describe("Extra elements whose computed transform/opacity/filter/clip-path are sampled at every frame."),
+        maxTrackedElements: z.number().int().min(1).max(30).default(12).describe("Cap on elements sampled for numeric motion curves."),
+        maxAnimations: z.number().int().min(1).max(200).default(60).describe("Cap on Web Animations API entries returned."),
+        outputDir: z.string().min(1).max(1_000).optional().describe("Absolute directory to save all frames into as motion-frame-N.jpg."),
+        maxInlineFrames: z.number().int().min(0).max(10).default(6).describe("How many frames to return inline as images."),
+        ...viewportFields,
+        ...navCoreFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.captureMotion({
+          url: input.url,
+          trigger: input.trigger,
+          selector: input.selector,
+          samples: input.samples,
+          intervalMs: input.intervalMs,
+          trackSelectors: input.trackSelectors,
+          maxTrackedElements: input.maxTrackedElements,
+          maxAnimations: input.maxAnimations,
+          outputDir: input.outputDir,
+          maxInlineFrames: input.maxInlineFrames,
+          timeoutMs: input.timeoutMs,
+          waitUntil: input.waitUntil,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          userAgent: input.userAgent,
+          allowPrivateNetwork: input.allowPrivateNetwork,
+        });
+        const inlineImages = result.frames
+          .map((frame) => frame.screenshot)
+          .filter((shot): shot is { mimeType: string; data: string } => Boolean(shot));
+        const sanitized = {
+          ...result,
+          frames: result.frames.map(({ screenshot, ...rest }) => ({ ...rest, hasInlineScreenshot: Boolean(screenshot) })),
+        };
+        return inlineImages.length ? imageResult(sanitized, inlineImages) : textResult(sanitized);
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "crawl_site",
+    {
+      title: "Crawl a site's design system",
+      description:
+        "Crawl same-origin pages breadth-first from a start URL and merge each page's design analysis into a site-wide design system: colors, fonts, and CSS variables shared across pages versus unique to one page, plus a page inventory with section outlines. With outputDir, writes per-page design/layout JSON and screenshots plus a SITE.md guide naming the pages worth replicating individually.",
+      inputSchema: {
+        url: z.url().describe("Absolute http:// or https:// start URL; same-origin links are crawled from here."),
+        maxPages: z.number().int().min(1).max(15).default(5).describe("Maximum pages to load, start page and failed loads included."),
+        maxDepth: z.number().int().min(0).max(5).default(2).describe("Maximum link depth from the start URL."),
+        includePatterns: z
+          .array(z.string().min(1).max(200))
+          .max(20)
+          .default([])
+          .describe("Glob patterns ('*' wildcard) a path must match to be crawled. Empty means all paths."),
+        excludePatterns: z
+          .array(z.string().min(1).max(200))
+          .max(20)
+          .default([])
+          .describe("Glob patterns for paths to skip. Exclude wins over include."),
+        stripQuery: z.boolean().default(true).describe("Treat URLs differing only by query string as the same page."),
+        maxLinksPerPage: z.number().int().min(10).max(500).default(150).describe("Links harvested per page."),
+        maxElementsPerPage: z.number().int().min(100).max(5_000).default(1_200).describe("DOM elements analyzed per page (lighter than analyze_site)."),
+        outputDir: z
+          .string()
+          .min(1)
+          .max(1_000)
+          .optional()
+          .describe("Absolute directory: writes crawl/pages/<slug>/design.json + layout.json (+ viewport.jpg), crawl/site.json, and crawl/SITE.md."),
+        includeScreenshots: z.boolean().default(true).describe("With outputDir, save a viewport screenshot per page."),
+        ...viewportFields,
+        ...navigationFields,
+      },
+      outputSchema: { result: z.unknown() },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async (input) => {
+      try {
+        const result = await analyzer.crawlSite({
+          url: input.url,
+          maxPages: input.maxPages,
+          maxDepth: input.maxDepth,
+          includePatterns: input.includePatterns,
+          excludePatterns: input.excludePatterns,
+          stripQuery: input.stripQuery,
+          maxLinksPerPage: input.maxLinksPerPage,
+          maxElementsPerPage: input.maxElementsPerPage,
+          outputDir: input.outputDir,
+          includeScreenshots: input.includeScreenshots,
+          timeoutMs: input.timeoutMs,
+          waitUntil: input.waitUntil,
+          viewport: { width: input.viewportWidth, height: input.viewportHeight },
+          userAgent: input.userAgent,
+          allowPrivateNetwork: input.allowPrivateNetwork,
+          autoScroll: input.autoScroll,
+          maxScrolls: input.maxScrolls,
+        });
         return textResult(result);
       } catch (error) {
         return errorResult(error);

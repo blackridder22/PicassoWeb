@@ -6,12 +6,16 @@ import { BrowserManager, loadHtmlPage, loadRemotePage, type LoadedPage, type Wai
 import { downloadAssets } from "./assets.js";
 import { diffScreenshotsInPage } from "./compare.js";
 import { buildRootVariableBlock, extractCssVariables, extractFontFaceUrls, extractKeyframes, mergeCssVariables } from "./css.js";
+import { CrawlFrontier, buildSiteMd, digestAnalysis, isSameOrigin, mergeSiteDesign, normalizeCrawlUrl, slugForUrl, type PageDesignDigest } from "./crawl.js";
 import { UserFacingError } from "./errors.js";
 import { buildReplicateMd, summarizeKit, type KitData } from "./kit.js";
+import { buildSamplePlan, mergeAnimationInventories, summarizeTrackedMotion, type RawMotionTick } from "./motion.js";
 import { assertUrlAllowed } from "./network.js";
 import {
+  collectLinksInPage,
   collectRevealedInPage,
   collectSectionInPage,
+  enumerateAnimationsInPage,
   extractAnimationsInPage,
   extractAssetsInPage,
   extractLayoutInPage,
@@ -20,6 +24,8 @@ import {
   findInteractionTriggersInPage,
   inspectComponentInPage,
   markVisibilityBaselineInPage,
+  pickMotionTargetsInPage,
+  sampleTrackedStylesInPage,
   type PageDesignSnapshot,
 } from "./page-extractors.js";
 import { extractMediaConditionsFromCss, mergeMediaQueries, parseBreakpoints } from "./responsive.js";
@@ -31,14 +37,19 @@ import type {
   AssetRef,
   CompareResult,
   ComponentInspection,
+  CrawlResult,
+  CrawledPage,
   InteractionCapture,
   LayoutExtraction,
+  MotionCapture,
+  MotionFrame,
   ReplicationKit,
   ResponsiveExtraction,
   ScreenshotResult,
   SectionClone,
   SiteAnalysis,
   ToolMetadata,
+  WaapiAnimationRecord,
 } from "./types.js";
 
 export interface RemoteSourceOptions extends AnalyzeOptions {
@@ -161,6 +172,36 @@ export interface KitOptions extends RemoteNavOptions {
   maxBytesPerAsset: number;
   maxSvgBytes: number;
   maxHeightPx: number;
+}
+
+export interface MotionCaptureOptions {
+  url: string;
+  trigger: "load" | "scroll" | "hover" | "click";
+  selector?: string | undefined;
+  samples: number;
+  intervalMs: number;
+  trackSelectors: string[];
+  maxTrackedElements: number;
+  maxAnimations: number;
+  outputDir?: string | undefined;
+  maxInlineFrames: number;
+  timeoutMs: number;
+  waitUntil: WaitUntil;
+  viewport: { width: number; height: number };
+  userAgent?: string | undefined;
+  allowPrivateNetwork: boolean;
+}
+
+export interface CrawlOptions extends RemoteNavOptions {
+  maxPages: number;
+  maxDepth: number;
+  includePatterns: string[];
+  excludePatterns: string[];
+  stripQuery: boolean;
+  maxLinksPerPage: number;
+  maxElementsPerPage: number;
+  outputDir?: string | undefined;
+  includeScreenshots: boolean;
 }
 
 function toMetadata(loaded: LoadedPage, title: string): ToolMetadata {
@@ -496,9 +537,10 @@ export class DesignAnalyzer {
     });
   }
 
-  // extractResponsive, createReplicationKit, compareReplica, and captureInteractions
-  // deliberately bypass the session cache: they resize the viewport, freeze animations,
-  // or click through the page, leaving state unfit for reuse.
+  // extractResponsive, createReplicationKit, compareReplica, captureInteractions,
+  // captureMotion, and crawlSite deliberately bypass the session cache: they resize the
+  // viewport, freeze animations, reload, click through the page, or visit many URLs,
+  // leaving state unfit for reuse.
   async extractResponsive(options: ResponsiveOptions): Promise<ResponsiveExtraction> {
     const loaded = await loadRemotePage(this.browsers, options);
     try {
@@ -844,6 +886,322 @@ export class DesignAnalyzer {
     } finally {
       await loaded.context.close();
     }
+  }
+
+  async captureMotion(options: MotionCaptureOptions): Promise<MotionCapture> {
+    if ((options.trigger === "hover" || options.trigger === "click") && !options.selector) {
+      throw new UserFacingError(`Trigger '${options.trigger}' requires a selector.`);
+    }
+
+    // Auto-scroll is forced off: scrolling before capture would consume the very entry
+    // and scroll animations this tool exists to record.
+    const loaded = await loadRemotePage(this.browsers, options);
+    try {
+      const warnings = [...loaded.warnings];
+      await waitForFonts(loaded.page);
+      const preTrigger = await loaded.page.evaluate(pickMotionTargetsInPage, {
+        extraSelectors: options.trackSelectors,
+        maxTracked: options.maxTrackedElements,
+      });
+
+      let outputDir: string | undefined;
+      if (options.outputDir) {
+        outputDir = path.resolve(options.outputDir);
+        await mkdir(outputDir, { recursive: true });
+      }
+
+      const scrollTarget = options.trigger === "scroll" ? options.selector : undefined;
+      if (options.trigger === "load") {
+        // The initial navigation already settled, so entry animations have likely played
+        // out; reloading restarts them right before sampling begins.
+        const reloaded = await loaded.page
+          .reload({ timeout: options.timeoutMs, waitUntil: "domcontentloaded" })
+          .catch(() => null);
+        if (reloaded) await waitForFonts(loaded.page);
+        else warnings.push("Reload before sampling failed; entry animations may already have finished.");
+      } else if (scrollTarget) {
+        await loaded.page
+          .locator(scrollTarget)
+          .first()
+          .scrollIntoViewIfNeeded({ timeout: 3_000 })
+          .catch(() => {
+            warnings.push(`Scroll target "${scrollTarget}" was not found; sampling while scrolling from the top instead.`);
+          });
+      } else if (options.trigger === "hover") {
+        await loaded.page.locator(options.selector!).first().hover({ timeout: 3_000 });
+      } else if (options.trigger === "click") {
+        await loaded.page.locator(options.selector!).first().click({ timeout: 3_000 });
+      }
+
+      if (options.trigger !== "load" && loaded.page.url() !== loaded.finalUrl) {
+        warnings.push(`Trigger "${options.selector}" navigated away; no frames were captured.`);
+        return {
+          metadata: toMetadata(loaded, ""),
+          trigger: { type: options.trigger, ...(options.selector ? { selector: options.selector } : {}) },
+          animations: [],
+          frames: [],
+          trackedElements: [],
+          warnings,
+        };
+      }
+
+      // Re-pick targets now that the trigger fired: the pre-trigger pass ran on a settled
+      // page whose entry animations were long gone, so the live getAnimations() targets
+      // (and freshly JS-animated elements) only show up here. Live picks come first.
+      const postTrigger = await loaded.page
+        .evaluate(pickMotionTargetsInPage, {
+          extraSelectors: options.trackSelectors,
+          maxTracked: options.maxTrackedElements,
+        })
+        .catch(() => []);
+      const tracked = [...new Set([...postTrigger, ...preTrigger])].slice(0, options.maxTrackedElements);
+
+      let inventory: WaapiAnimationRecord[] = [];
+      let unreadableKeyframes = 0;
+      let totalAnimations = 0;
+      const enumerate = async (): Promise<void> => {
+        const result = await loaded.page
+          .evaluate(enumerateAnimationsInPage, { maxAnimations: options.maxAnimations })
+          .catch(() => null);
+        if (!result) return;
+        inventory = mergeAnimationInventories(inventory, result.animations, options.maxAnimations);
+        unreadableKeyframes = Math.max(unreadableKeyframes, result.unreadableKeyframes);
+        totalAnimations = Math.max(totalAnimations, result.total);
+      };
+
+      const plan = buildSamplePlan(options.samples, options.intervalMs);
+      const frames: MotionFrame[] = [];
+      const rawTicks: RawMotionTick[] = [];
+      const startedAt = Date.now();
+
+      for (const tick of plan) {
+        if (options.trigger === "scroll" && !scrollTarget && tick.index > 0) {
+          await loaded.page
+            .evaluate(() => window.scrollBy(0, Math.max(300, Math.floor(window.innerHeight * 0.8))))
+            .catch(() => undefined);
+        }
+        // Enumerate mid-flight on the first tick — CSS transitions vanish from
+        // getAnimations() the moment they finish.
+        if (tick.index === 0) await enumerate();
+
+        const styleSample = await loaded.page
+          .evaluate(sampleTrackedStylesInPage, { selectors: tracked })
+          .catch(() => null);
+        const shot = await loaded.page.screenshot({ type: "jpeg", quality: 60 }).catch(() => null);
+        const capturedAtMs = Date.now() - startedAt;
+        if (styleSample) rawTicks.push({ atMs: capturedAtMs, scrollY: styleSample.scrollY, samples: styleSample.samples });
+
+        const frame: MotionFrame = { index: tick.index, atMs: tick.atMs, capturedAtMs, scrollY: styleSample?.scrollY ?? 0 };
+        if (shot) {
+          if (outputDir) {
+            const file = path.join(outputDir, `motion-frame-${tick.index + 1}.jpg`);
+            await writeFile(file, shot);
+            frame.screenshotPath = file;
+          }
+          if (tick.index < options.maxInlineFrames) {
+            frame.screenshot = { mimeType: "image/jpeg", data: shot.toString("base64") };
+          }
+        }
+        frames.push(frame);
+
+        const next = plan[tick.index + 1];
+        if (next) {
+          // Drift-corrected: aim at the planned absolute offset, not "interval from now".
+          const waitMs = startedAt + next.atMs - Date.now();
+          if (waitMs > 0) await loaded.page.waitForTimeout(waitMs);
+        }
+      }
+      await enumerate();
+
+      if (unreadableKeyframes > 0) {
+        warnings.push(
+          `${unreadableKeyframes} animation(s) had keyframes unreadable via the Web Animations API (cross-origin CSS); extract_animations' @keyframes output covers those.`,
+        );
+      }
+      if (totalAnimations > options.maxAnimations) {
+        warnings.push(`The page had ${totalAnimations} active animations; only the first ${options.maxAnimations} were recorded.`);
+      }
+
+      return {
+        metadata: toMetadata(loaded, await loaded.page.title()),
+        trigger: { type: options.trigger, ...(options.selector ? { selector: options.selector } : {}) },
+        animations: inventory,
+        frames,
+        trackedElements: summarizeTrackedMotion(rawTicks),
+        warnings,
+      };
+    } finally {
+      await loaded.context.close();
+    }
+  }
+
+  async crawlSite(options: CrawlOptions): Promise<CrawlResult> {
+    const frontier = new CrawlFrontier({
+      startUrl: options.url,
+      maxDepth: options.maxDepth,
+      include: options.includePatterns,
+      exclude: options.excludePatterns,
+      stripQuery: options.stripQuery,
+    });
+    const origin = new URL(options.url).origin;
+    const warnings: string[] = [];
+    const pages: CrawledPage[] = [];
+    const digests: PageDesignDigest[] = [];
+    const files: string[] = [];
+    const slugsTaken = new Set<string>();
+
+    let crawlDir: string | undefined;
+    if (options.outputDir) {
+      crawlDir = path.join(path.resolve(options.outputDir), "crawl");
+      await mkdir(path.join(crawlDir, "pages"), { recursive: true });
+    }
+
+    const failedPage = (item: { url: string; depth: number }, error: unknown): CrawledPage => ({
+      url: item.url,
+      finalUrl: item.url,
+      title: "",
+      depth: item.depth,
+      status: "failed",
+      error: error instanceof Error ? (error.message.split("\n")[0] ?? String(error)) : String(error),
+      sections: [],
+      colors: [],
+      fonts: [],
+      componentTypes: [],
+      linksFound: 0,
+    });
+
+    // Sequential, one page context at a time: bounded memory, and the SSRF guard in
+    // loadRemotePage re-validates every navigation for free. Failed pages consume a
+    // page slot so the worst-case wall clock stays maxPages * timeoutMs.
+    let slotsUsed = 0;
+    let maxDepthReached = 0;
+    while (slotsUsed < options.maxPages) {
+      const item = frontier.next();
+      if (!item) break;
+      frontier.markVisited(item.url);
+
+      let loaded: LoadedPage;
+      try {
+        loaded = await loadRemotePage(this.browsers, { ...options, url: item.url });
+      } catch (error) {
+        slotsUsed += 1;
+        pages.push(failedPage(item, error));
+        continue;
+      }
+
+      try {
+        const finalNormalized = normalizeCrawlUrl(loaded.finalUrl, { stripQuery: options.stripQuery });
+        const requestedNormalized = normalizeCrawlUrl(item.url, { stripQuery: options.stripQuery });
+        if (finalNormalized && finalNormalized !== requestedNormalized) {
+          if (frontier.isVisited(finalNormalized)) {
+            const { error: _dropped, ...base } = failedPage(item, "");
+            pages.push({ ...base, finalUrl: loaded.finalUrl, status: "redirect-duplicate" });
+            continue;
+          }
+          if (!isSameOrigin(finalNormalized, origin)) {
+            frontier.skipped.push({ url: item.url, reason: `redirected off-origin to ${loaded.finalUrl}` });
+            continue;
+          }
+          frontier.markVisited(finalNormalized);
+        }
+
+        slotsUsed += 1;
+        maxDepthReached = Math.max(maxDepthReached, item.depth);
+        if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
+        await waitForFonts(loaded.page);
+
+        const snapshot = await loaded.page.evaluate(extractSiteInPage, {
+          maxElements: options.maxElementsPerPage,
+          maxComponentExamples: 2,
+          includeHidden: false,
+        });
+        const analysis = composeAnalysis(loaded, snapshot, options.viewport);
+        const layout = await loaded.page.evaluate(extractLayoutInPage, {
+          rootSelector: "body",
+          maxDepth: 2,
+          maxNodes: 60,
+        });
+        const sections = (layout.root?.children ?? []).map((node) => ({
+          label: node.section ?? node.tag,
+          name: node.id ? `#${node.id}` : node.classes?.length ? `.${node.classes[0]}` : node.tag,
+          bounds: node.bounds,
+        }));
+
+        let links: Array<{ href: string; text: string }> = [];
+        if (item.depth < options.maxDepth) {
+          links = await loaded.page.evaluate(collectLinksInPage, { maxLinks: options.maxLinksPerPage });
+          frontier.enqueue(links.map((link) => link.href), item.depth);
+        }
+
+        const digest = digestAnalysis(loaded.finalUrl, analysis);
+        digests.push(digest);
+
+        let outputPath: string | undefined;
+        if (crawlDir) {
+          const slug = slugForUrl(loaded.finalUrl, slugsTaken);
+          const pageDir = path.join(crawlDir, "pages", slug);
+          await mkdir(pageDir, { recursive: true });
+          await writeFile(path.join(pageDir, "design.json"), JSON.stringify(analysis, null, 2));
+          await writeFile(path.join(pageDir, "layout.json"), JSON.stringify(layout.root, null, 2));
+          outputPath = `crawl/pages/${slug}`;
+          files.push(`${outputPath}/design.json`, `${outputPath}/layout.json`);
+          if (options.includeScreenshots) {
+            await loaded.page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
+            await loaded.page.waitForTimeout(150);
+            const shot = await loaded.page.screenshot({ type: "jpeg", quality: 80 }).catch(() => null);
+            if (shot) {
+              await writeFile(path.join(pageDir, "viewport.jpg"), shot);
+              files.push(`${outputPath}/viewport.jpg`);
+            }
+          }
+        }
+
+        pages.push({
+          url: item.url,
+          finalUrl: loaded.finalUrl,
+          title: analysis.metadata.title,
+          depth: item.depth,
+          status: "ok",
+          sections,
+          colors: digest.colors.slice(0, 8),
+          fonts: digest.fonts,
+          componentTypes: digest.componentTypes,
+          linksFound: links.length,
+          ...(outputPath ? { outputPath } : {}),
+        });
+      } catch (error) {
+        pages.push(failedPage(item, error));
+      } finally {
+        await loaded.context.close();
+      }
+    }
+
+    if (frontier.next() !== undefined) {
+      warnings.push(`Stopped at the maxPages limit (${options.maxPages}); the frontier still had unvisited pages.`);
+    }
+
+    const designSystem = mergeSiteDesign(digests);
+    const result: CrawlResult = {
+      metadata: { startUrl: options.url, origin, analyzedAt: new Date().toISOString() },
+      pagesCrawled: pages.filter((page) => page.status === "ok").length,
+      maxDepthReached,
+      pages,
+      skipped: frontier.skipped,
+      designSystem,
+      ...(crawlDir ? { outputDir: path.dirname(crawlDir) } : {}),
+      files,
+      warnings,
+    };
+
+    if (crawlDir) {
+      files.push("crawl/site.json", "crawl/SITE.md");
+      await writeFile(path.join(crawlDir, "site.json"), JSON.stringify(result, null, 2));
+      await writeFile(
+        path.join(crawlDir, "SITE.md"),
+        buildSiteMd({ startUrl: options.url, origin, pages, summary: designSystem, files }),
+      );
+    }
+    return result;
   }
 
   private async loadReplicaPage(options: CompareOptions): Promise<{ context: BrowserContext; page: Page; source: string }> {

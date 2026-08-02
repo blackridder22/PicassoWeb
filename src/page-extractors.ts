@@ -12,6 +12,7 @@ import type {
   LayoutNode,
   ScrollReveal,
   TextStyleSummary,
+  WaapiAnimationRecord,
 } from "./types.js";
 
 export interface PageDesignSnapshot {
@@ -1514,4 +1515,244 @@ export function collectSectionInPage(input: { selector: string }): SectionSnapsh
   recordCustomProps(getComputedStyle(document.documentElement));
 
   return { found: true, html, css: cssParts.join("\n\n"), assetRefs, customProperties, warnings };
+}
+
+export interface WaapiInventory {
+  animations: WaapiAnimationRecord[];
+  total: number;
+  unreadableKeyframes: number;
+}
+
+export function enumerateAnimationsInPage(input: { maxAnimations: number }): WaapiInventory {
+  const selectorFor = (element: Element): string => {
+    if (element.id) return `#${CSS.escape(element.id)}`;
+    const parts: string[] = [];
+    let current: Element | null = element;
+    while (current && current !== document.documentElement && parts.length < 5) {
+      const cur: Element = current;
+      let part = cur.tagName.toLowerCase();
+      const classes = [...cur.classList].filter((name) => name.length <= 48 && !/[{}[\]]/.test(name)).slice(0, 2);
+      if (classes.length) part += classes.map((name) => `.${CSS.escape(name)}`).join("");
+      else if (cur.parentElement) {
+        const siblings = [...cur.parentElement.children].filter((sibling) => sibling.tagName === cur.tagName);
+        if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(cur) + 1})`;
+      }
+      parts.unshift(part);
+      current = cur.parentElement;
+    }
+    return parts.join(" > ");
+  };
+
+  // Infinity and non-number CSSNumericValue survive evaluate() transport but turn into
+  // null under JSON.stringify, so everything non-finite becomes a string right here.
+  const toMs = (value: number | CSSNumberish | null): number | null =>
+    typeof value === "number" && Number.isFinite(value) ? Math.round(value * 100) / 100 : null;
+
+  const all = document.getAnimations();
+  const animations: WaapiAnimationRecord[] = [];
+  let unreadableKeyframes = 0;
+
+  for (const animation of all.slice(0, input.maxAnimations)) {
+    const effect = animation.effect;
+    let selector = "(detached)";
+    let pseudoElement: string | undefined;
+    if (effect instanceof KeyframeEffect) {
+      if (effect.target) selector = selectorFor(effect.target);
+      if (effect.pseudoElement) pseudoElement = effect.pseudoElement;
+    }
+
+    const ctor = animation.constructor?.name ?? "";
+    const type: WaapiAnimationRecord["type"] =
+      ctor === "CSSAnimation" ? "css-animation" : ctor === "CSSTransition" ? "css-transition" : "waapi";
+    const named = animation as Animation & { animationName?: string; transitionProperty?: string };
+    const name =
+      type === "css-animation" ? named.animationName : type === "css-transition" ? named.transitionProperty : animation.id || undefined;
+
+    let keyframes: WaapiAnimationRecord["keyframes"] = [];
+    if (effect instanceof KeyframeEffect) {
+      try {
+        keyframes = effect.getKeyframes().map((frame) => {
+          const clean: Record<string, string | number | null> = {};
+          for (const [property, value] of Object.entries(frame)) {
+            if (value == null) clean[property] = null;
+            else if (typeof value === "number") clean[property] = Number.isFinite(value) ? value : String(value);
+            else clean[property] = String(value);
+          }
+          return clean;
+        });
+      } catch {
+        // getKeyframes() throws SecurityError for CSS animations from cross-origin sheets.
+        unreadableKeyframes += 1;
+      }
+    }
+
+    let timing: WaapiAnimationRecord["timing"] = {
+      delay: 0,
+      endDelay: 0,
+      duration: "auto",
+      easing: "linear",
+      iterations: 1,
+      direction: "normal",
+      fill: "auto",
+    };
+    if (effect) {
+      try {
+        const raw = effect.getTiming();
+        timing = {
+          delay: typeof raw.delay === "number" && Number.isFinite(raw.delay) ? raw.delay : 0,
+          endDelay: typeof raw.endDelay === "number" && Number.isFinite(raw.endDelay) ? raw.endDelay : 0,
+          duration:
+            typeof raw.duration === "number" && Number.isFinite(raw.duration) ? raw.duration : String(raw.duration ?? "auto"),
+          easing: raw.easing ?? "linear",
+          iterations:
+            typeof raw.iterations === "number" && Number.isFinite(raw.iterations) ? raw.iterations : "infinite",
+          direction: raw.direction ?? "normal",
+          fill: raw.fill ?? "auto",
+        };
+      } catch {
+        // Keep the defaults; the animation is still reported.
+      }
+    }
+
+    const timelineCtor = animation.timeline?.constructor?.name ?? "";
+    const timeline: WaapiAnimationRecord["timeline"] = !animation.timeline
+      ? "none"
+      : timelineCtor === "DocumentTimeline"
+        ? "document"
+        : timelineCtor === "ScrollTimeline"
+          ? "scroll"
+          : timelineCtor === "ViewTimeline"
+            ? "view"
+            : "unknown";
+
+    animations.push({
+      selector,
+      type,
+      ...(name ? { name } : {}),
+      playState: animation.playState,
+      timeline,
+      keyframes,
+      timing,
+      startTime: toMs(animation.startTime),
+      currentTime: toMs(animation.currentTime),
+      ...(pseudoElement ? { pseudoElement } : {}),
+    });
+  }
+
+  return { animations, total: all.length, unreadableKeyframes };
+}
+
+export function pickMotionTargetsInPage(input: { extraSelectors: string[]; maxTracked: number }): string[] {
+  const selectorFor = (element: Element): string => {
+    if (element.id) return `#${CSS.escape(element.id)}`;
+    const parts: string[] = [];
+    let current: Element | null = element;
+    while (current && current !== document.documentElement && parts.length < 5) {
+      const cur: Element = current;
+      let part = cur.tagName.toLowerCase();
+      const classes = [...cur.classList].filter((name) => name.length <= 48 && !/[{}[\]]/.test(name)).slice(0, 2);
+      if (classes.length) part += classes.map((name) => `.${CSS.escape(name)}`).join("");
+      else if (cur.parentElement) {
+        const siblings = [...cur.parentElement.children].filter((sibling) => sibling.tagName === cur.tagName);
+        if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(cur) + 1})`;
+      }
+      parts.unshift(part);
+      current = cur.parentElement;
+    }
+    return parts.join(" > ");
+  };
+
+  const seen = new Set<Element>();
+  const ordered: Element[] = [];
+  const add = (element: Element | null): void => {
+    if (!element || seen.has(element)) return;
+    seen.add(element);
+    ordered.push(element);
+  };
+
+  // Priority order: live WAAPI targets, caller-requested selectors, library-marked
+  // elements, then anything with CSS animation/transition styles as filler.
+  for (const animation of document.getAnimations()) {
+    const effect = animation.effect;
+    if (effect instanceof KeyframeEffect && effect.target) add(effect.target);
+  }
+  for (const selector of input.extraSelectors) {
+    try {
+      for (const element of Array.from(document.querySelectorAll(selector)).slice(0, 5)) add(element);
+    } catch {
+      // Invalid selector from the caller; skip it.
+    }
+  }
+  for (const element of Array.from(document.querySelectorAll("[data-aos], [data-framer-appear-id]"))) add(element);
+  // JS tickers (GSAP and friends) drive elements via inline styles, never via CSS
+  // animations or the WAAPI registry — an inline transform/opacity or a will-change
+  // hint is the only static evidence they leave.
+  for (const element of Array.from(document.querySelectorAll<HTMLElement>("*")).slice(0, 2_000)) {
+    if (ordered.length >= input.maxTracked * 2) break;
+    const inline = element.getAttribute("style") ?? "";
+    if (/(?:transform|translate|opacity|scale|rotate)\s*:/.test(inline)) {
+      add(element);
+      continue;
+    }
+    const willChange = getComputedStyle(element).willChange;
+    if (willChange !== "auto" && /transform|opacity|translate|scale|filter/.test(willChange)) add(element);
+  }
+  if (ordered.length < input.maxTracked) {
+    for (const element of Array.from(document.querySelectorAll<HTMLElement>("*")).slice(0, 2_000)) {
+      if (ordered.length >= input.maxTracked) break;
+      const style = getComputedStyle(element);
+      const hasAnimation = style.animationName !== "" && style.animationName !== "none";
+      const hasTransition = style.transitionDuration.split(",").some((duration) => duration.trim() !== "0s");
+      if (hasAnimation || hasTransition) add(element);
+    }
+  }
+
+  const selectors: string[] = [];
+  const taken = new Set<string>();
+  for (const element of ordered) {
+    const selector = selectorFor(element);
+    if (taken.has(selector)) continue;
+    taken.add(selector);
+    selectors.push(selector);
+    if (selectors.length >= input.maxTracked) break;
+  }
+  return selectors;
+}
+
+export interface TrackedStyleSample {
+  scrollY: number;
+  samples: Array<{ selector: string; styles: Record<string, string> | null }>;
+}
+
+export function sampleTrackedStylesInPage(input: { selectors: string[] }): TrackedStyleSample {
+  const properties = ["transform", "opacity", "filter", "clip-path", "translate", "scale", "rotate", "visibility"];
+  const samples = input.selectors.map((selector) => {
+    let element: Element | null = null;
+    try {
+      element = document.querySelector(selector);
+    } catch {
+      element = null;
+    }
+    if (!element) return { selector, styles: null };
+    const style = getComputedStyle(element);
+    const styles: Record<string, string> = {};
+    for (const property of properties) styles[property] = style.getPropertyValue(property);
+    return { selector, styles };
+  });
+  return { scrollY: Math.round(window.scrollY), samples };
+}
+
+export function collectLinksInPage(input: { maxLinks: number }): Array<{ href: string; text: string }> {
+  const links: Array<{ href: string; text: string }> = [];
+  const seen = new Set<string>();
+  for (const anchor of Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+    // anchor.href is the browser-resolved absolute URL, unlike the raw attribute.
+    const href = anchor.href;
+    if (!href || (!href.startsWith("http://") && !href.startsWith("https://"))) continue;
+    if (seen.has(href)) continue;
+    seen.add(href);
+    links.push({ href, text: (anchor.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 80) });
+    if (links.length >= input.maxLinks) break;
+  }
+  return links;
 }

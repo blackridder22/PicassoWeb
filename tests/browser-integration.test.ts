@@ -1,3 +1,4 @@
+import { createServer as createHttpServer, type Server } from "node:http";
 import { afterAll, describe, expect, it } from "vitest";
 import { DesignAnalyzer } from "../src/analyzer.js";
 
@@ -7,6 +8,23 @@ const analyzer = new DesignAnalyzer();
 afterAll(async () => {
   await analyzer.close();
 });
+
+/** Serve a map of path -> HTML on an ephemeral localhost port. */
+async function serveFixture(pages: Record<string, string>): Promise<{ baseUrl: string; server: Server }> {
+  const server = createHttpServer((request, response) => {
+    const pathName = new URL(request.url ?? "/", "http://localhost").pathname;
+    const body = pages[pathName];
+    if (body === undefined) {
+      response.writeHead(404, { "content-type": "text/plain" }).end("not found");
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("Fixture server did not bind a port.");
+  return { baseUrl: `http://127.0.0.1:${address.port}`, server };
+}
 
 describe.skipIf(!browserAvailable)("browser extraction", () => {
   it("extracts computed design data from rendered HTML", async () => {
@@ -56,4 +74,156 @@ describe.skipIf(!browserAvailable)("browser extraction", () => {
       ]),
     );
   });
+});
+
+describe.skipIf(!browserAvailable)("capture_motion integration", () => {
+  it(
+    "captures CSS, WAAPI, and rAF-driven motion from a live page",
+    async () => {
+      const { baseUrl, server } = await serveFixture({
+        "/": `
+          <!doctype html>
+          <html lang="en">
+            <head>
+              <title>Motion Fixture</title>
+              <style>
+                @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+                .spinner { width: 40px; height: 40px; background: #36f; animation: spin 3s linear infinite; }
+                .fader { width: 40px; height: 40px; background: #2a6; }
+                .raf-box { width: 40px; height: 40px; background: #c34; }
+              </style>
+            </head>
+            <body>
+              <div class="spinner"></div>
+              <div class="fader"></div>
+              <div class="raf-box"></div>
+              <script>
+                document.querySelector(".fader").animate([{ opacity: 0 }, { opacity: 1 }], { duration: 2000, fill: "forwards" });
+                const box = document.querySelector(".raf-box");
+                const start = performance.now();
+                function step(now) {
+                  box.style.transform = "translateX(" + Math.round(now - start) / 10 + "px)";
+                  requestAnimationFrame(step);
+                }
+                requestAnimationFrame(step);
+              </script>
+            </body>
+          </html>
+        `,
+      });
+      try {
+        const result = await analyzer.captureMotion({
+          url: `${baseUrl}/`,
+          trigger: "load",
+          samples: 5,
+          intervalMs: 150,
+          trackSelectors: [".raf-box"],
+          maxTrackedElements: 12,
+          maxAnimations: 60,
+          maxInlineFrames: 0,
+          timeoutMs: 15_000,
+          waitUntil: "domcontentloaded",
+          viewport: { width: 800, height: 600 },
+          allowPrivateNetwork: true,
+        });
+
+        expect(result.frames).toHaveLength(5);
+        expect(result.frames.every((frame) => frame.capturedAtMs >= frame.atMs)).toBe(true);
+
+        const cssAnimation = result.animations.find((entry) => entry.type === "css-animation");
+        expect(cssAnimation?.name).toBe("spin");
+        expect(cssAnimation?.timing.iterations).toBe("infinite");
+        expect(cssAnimation?.keyframes.length).toBeGreaterThanOrEqual(2);
+
+        const waapi = result.animations.find((entry) => entry.type === "waapi");
+        expect(waapi?.timing.duration).toBe(2_000);
+        expect(waapi?.keyframes).toHaveLength(2);
+
+        // The rAF loop never appears in getAnimations(); the numeric samples catch it.
+        const rafMotion = result.trackedElements.find((entry) => entry.selector.includes("raf-box"));
+        expect(rafMotion?.changedProperties).toContain("transform");
+        expect(rafMotion && rafMotion.samples.length >= 2).toBe(true);
+
+        // The whole result must survive JSON serialization (Infinity would become null).
+        expect(JSON.parse(JSON.stringify(result)).animations).toEqual(result.animations);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+    60_000,
+  );
+});
+
+describe.skipIf(!browserAvailable)("crawl_site integration", () => {
+  it(
+    "crawls linked pages breadth-first and merges a site-wide design system",
+    async () => {
+      const page = (title: string, extra: string, links: string) => `
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <title>${title}</title>
+            <style>body { color: #112233; font-family: Arial, sans-serif; } .accent { color: #445566; }</style>
+          </head>
+          <body>
+            <h1>${title}</h1>
+            <p>Shared body copy for every page.</p>
+            ${extra}
+            <nav>${links}</nav>
+          </body>
+        </html>
+      `;
+      const { baseUrl, server } = await serveFixture({
+        "/": page(
+          "Home",
+          "",
+          '<a href="/pricing">Pricing</a> <a href="/about">About</a> <a href="/admin/secret">Admin</a> <a href="/logo.svg">Logo</a> <a href="https://other.example/">Elsewhere</a>',
+        ),
+        "/pricing": page("Pricing", '<p class="accent">Only pricing uses this accent color.</p>', '<a href="/">Home</a>'),
+        "/about": page("About", "", '<a href="/">Home</a> <a href="/pricing">Pricing</a>'),
+      });
+      try {
+        const result = await analyzer.crawlSite({
+          url: `${baseUrl}/`,
+          maxPages: 5,
+          maxDepth: 2,
+          includePatterns: [],
+          excludePatterns: ["/admin*"],
+          stripQuery: true,
+          maxLinksPerPage: 50,
+          maxElementsPerPage: 500,
+          includeScreenshots: false,
+          timeoutMs: 15_000,
+          waitUntil: "domcontentloaded",
+          viewport: { width: 800, height: 600 },
+          allowPrivateNetwork: true,
+          autoScroll: false,
+          maxScrolls: 5,
+        });
+
+        expect(result.pagesCrawled).toBe(3);
+        const depthByTitle = new Map(result.pages.map((entry) => [entry.title, entry.depth]));
+        expect(depthByTitle.get("Home")).toBe(0);
+        expect(depthByTitle.get("Pricing")).toBe(1);
+        expect(depthByTitle.get("About")).toBe(1);
+
+        expect(result.designSystem.sharedColors).toEqual(
+          expect.arrayContaining([expect.objectContaining({ color: "#112233", pages: 3 })]),
+        );
+        const pricingUnique = result.designSystem.perPageUnique.find((entry) => entry.url.includes("/pricing"));
+        expect(pricingUnique?.colors).toContain("#445566");
+
+        expect(result.skipped).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ reason: "did not match include/exclude path patterns" }),
+            expect.objectContaining({ reason: "non-HTML file extension" }),
+          ]),
+        );
+        expect(result.pages.every((entry) => entry.url.startsWith(baseUrl))).toBe(true);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+    60_000,
+  );
 });

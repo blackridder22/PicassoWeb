@@ -36,6 +36,8 @@ describe("MCP contract", () => {
       "extract_responsive",
       "compare_replica",
       "create_replication_kit",
+      "capture_motion",
+      "crawl_site",
     ]);
 
     // Tools that only read stay read-only; tools that can write files (assets,
@@ -44,9 +46,33 @@ describe("MCP contract", () => {
     for (const name of ["analyze_site", "analyze_html", "inspect_component", "extract_animations", "extract_layout", "compare_replica"]) {
       expect(byName.get(name)?.annotations?.readOnlyHint).toBe(true);
     }
-    for (const name of ["capture_screenshot", "extract_assets", "clone_section", "create_replication_kit", "extract_responsive", "capture_interactions"]) {
+    for (const name of ["capture_screenshot", "extract_assets", "clone_section", "create_replication_kit", "extract_responsive", "capture_interactions", "capture_motion", "crawl_site"]) {
       expect(byName.get(name)?.annotations?.readOnlyHint).toBe(false);
     }
+  });
+
+  it("rejects capture_motion hover/click triggers without a selector before launching Chromium", async () => {
+    const { server, close } = createServer();
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    cleanups.push(async () => {
+      await client.close();
+      await server.close();
+      await close();
+    });
+
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const result = await client.callTool({
+      name: "capture_motion",
+      arguments: { url: "https://example.com", trigger: "hover" },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "text", text: expect.stringContaining("requires a selector") }),
+      ]),
+    );
   });
 
   it("rejects compare_replica without a replica source before launching Chromium", async () => {

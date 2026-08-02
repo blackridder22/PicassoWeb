@@ -316,3 +316,85 @@ export interface SectionClone {
   screenshot?: { mimeType: string; data: string };
   warnings: string[];
 }
+
+export interface WaapiAnimationRecord {
+  selector: string;
+  type: "css-animation" | "css-transition" | "waapi";
+  name?: string;
+  playState: string;
+  timeline: "document" | "scroll" | "view" | "none" | "unknown";
+  keyframes: Array<Record<string, string | number | null>>;
+  timing: {
+    delay: number;
+    endDelay: number;
+    duration: number | string;
+    easing: string;
+    iterations: number | "infinite";
+    direction: string;
+    fill: string;
+  };
+  startTime: number | null;
+  currentTime: number | null;
+  pseudoElement?: string;
+}
+
+export interface MotionFrame {
+  index: number;
+  /** Planned offset from the trigger, per the sample plan. */
+  atMs: number;
+  /** Actual elapsed time when the frame was captured. */
+  capturedAtMs: number;
+  scrollY: number;
+  screenshotPath?: string;
+  screenshot?: { mimeType: string; data: string };
+}
+
+export interface TrackedElementMotion {
+  selector: string;
+  changedProperties: string[];
+  samples: Array<{ atMs: number; styles: Record<string, string> }>;
+}
+
+export interface MotionCapture {
+  metadata: ToolMetadata;
+  trigger: { type: "load" | "scroll" | "hover" | "click"; selector?: string };
+  animations: WaapiAnimationRecord[];
+  frames: MotionFrame[];
+  trackedElements: TrackedElementMotion[];
+  warnings: string[];
+}
+
+export interface CrawledPage {
+  url: string;
+  finalUrl: string;
+  title: string;
+  depth: number;
+  status: "ok" | "failed" | "redirect-duplicate";
+  error?: string;
+  sections: Array<{ label: string; name: string; bounds: { x: number; y: number; width: number; height: number } }>;
+  colors: string[];
+  fonts: string[];
+  componentTypes: string[];
+  linksFound: number;
+  outputPath?: string;
+}
+
+export interface SiteDesignSummary {
+  sharedColors: Array<{ color: string; pages: number }>;
+  sharedFonts: Array<{ family: string; pages: number }>;
+  sharedTokens: Array<{ name: string; value: string; pages: number }>;
+  componentTypes: Array<{ type: string; pages: number }>;
+  perPageUnique: Array<{ url: string; colors: string[]; fonts: string[]; tokens: string[] }>;
+}
+
+export interface CrawlResult {
+  metadata: { startUrl: string; origin: string; analyzedAt: string };
+  pagesCrawled: number;
+  maxDepthReached: number;
+  pages: CrawledPage[];
+  skipped: Array<{ url: string; reason: string }>;
+  designSystem: SiteDesignSummary;
+  outputDir?: string;
+  files: string[];
+  warnings: string[];
+}

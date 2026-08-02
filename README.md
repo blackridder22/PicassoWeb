@@ -2,7 +2,7 @@
 
 > "Good artists copy, great artists steal." — the tool formerly known as webcopy-design-mcp.
 
-PicassoWeb opens a website in Chromium and turns its rendered interface into everything an AI client needs to replicate it faithfully. It extracts the actual computed colors, typography, CSS variables, layout primitives, and reusable component families instead of only searching the raw source for CSS strings. Beyond the design system, it can screenshot the page, download the real assets (images, inline SVG logos/icons, fonts, video), extract the motion design (`@keyframes`, transitions, animation libraries, scroll reveals), map the layout tree, clone a section to self-contained HTML + CSS + assets, produce a complete one-shot replication kit, and **pixel-diff a replica against the original** so an agent can iterate until the copy matches.
+PicassoWeb opens a website in Chromium and turns its rendered interface into everything an AI client needs to replicate it faithfully. It extracts the actual computed colors, typography, CSS variables, layout primitives, and reusable component families instead of only searching the raw source for CSS strings. Beyond the design system, it can screenshot the page, download the real assets (images, inline SVG logos/icons, fonts, video), extract the motion design (`@keyframes`, transitions, animation libraries, scroll reveals), capture JS-driven motion over time as frame strips and numeric curves, map the layout tree, clone a section to self-contained HTML + CSS + assets, crawl same-origin pages into a site-wide design system, produce a complete one-shot replication kit, and **pixel-diff a replica against the original** so an agent can iterate until the copy matches.
 
 ## What it extracts
 
@@ -31,16 +31,18 @@ JavaScript-rendered pages are supported. By default, the analyzer also scrolls t
 | `extract_responsive` | Extract how the site adapts across screen sizes: breakpoints derived from `@media` rules, a summary of each media query (condition, rule count, sample selectors), and a layout tree captured at each requested viewport width — with an optional screenshot per width. |
 | `create_replication_kit` | One-shot capture of everything, written to a folder: desktop + mobile screenshots, `assets/` with manifest, `design.json`, `layout.json` (desktop + mobile trees), `animations.json`, and a `REPLICATE.md` guide. Loads the page once, so it is much faster than calling the individual tools separately. |
 | `compare_replica` | The verification loop: screenshot the original and a replica (local file or URL) at the same viewport with animations frozen, pixel-diff them, and return a match percentage, the worst-matching regions with coordinates, and a visual diff image. Build → compare → fix the worst regions → repeat until it matches. |
+| `capture_motion` | Capture how the page actually moves: a frame-strip of screenshots sampled over time after load, scroll, hover, or click, the Web Animations API inventory (`element.animate` / CSS animation / transition keyframes, timing, easing, play state), and per-frame numeric transform/opacity curves for animated elements. Catches JS-driven motion (GSAP, Framer Motion) that a static extraction cannot see. |
+| `crawl_site` | Crawl same-origin pages breadth-first and merge each page's design analysis into a site-wide design system: colors, fonts, and CSS variables shared across pages versus unique to one page, plus a page inventory with section outlines. With `outputDir`, writes per-page JSON + screenshots and a `SITE.md` naming the pages worth replicating individually. |
 
-All tools return JSON text and MCP structured content. `capture_screenshot`, `clone_section`, `create_replication_kit`, `compare_replica`, and `capture_interactions` additionally return image content blocks (screenshots or visual diffs).
+All tools return JSON text and MCP structured content. `capture_screenshot`, `clone_section`, `create_replication_kit`, `compare_replica`, `capture_interactions`, and `capture_motion` additionally return image content blocks (screenshots, frame strips, or visual diffs).
 
 ### Session reuse
 
-Read-style tools (`analyze_site`, `inspect_component`, `capture_screenshot`, `extract_assets`, `extract_animations`, `extract_layout`, `clone_section`) share a small cache of loaded pages keyed by URL + viewport. Consecutive calls against the same page skip the full navigation — typically 2–5s saved per call — and note the reuse in `warnings`. Sessions expire after 2 minutes; tools that mutate page state (`extract_responsive`, `create_replication_kit`, `compare_replica`, `capture_interactions`) always load fresh.
+Read-style tools (`analyze_site`, `inspect_component`, `capture_screenshot`, `extract_assets`, `extract_animations`, `extract_layout`, `clone_section`) share a small cache of loaded pages keyed by URL + viewport. Consecutive calls against the same page skip the full navigation — typically 2–5s saved per call — and note the reuse in `warnings`. Sessions expire after 2 minutes; tools that mutate page state (`extract_responsive`, `create_replication_kit`, `compare_replica`, `capture_interactions`, `capture_motion`, `crawl_site`) always load fresh.
 
 ### Tools that write files
 
-`extract_assets`, `create_replication_kit`, `clone_section` (with `outputDir`), `extract_responsive` (with `outputDir`), and `capture_screenshot` (with `outputPath`) write to the local filesystem, so they are not marked read-only. Every downloaded asset URL is re-checked against the same SSRF guard as the initial navigation.
+`extract_assets`, `create_replication_kit`, `clone_section` (with `outputDir`), `extract_responsive` (with `outputDir`), `capture_interactions` (with `outputDir`), `capture_motion` (with `outputDir`), `crawl_site` (with `outputDir`), and `capture_screenshot` (with `outputPath`) write to the local filesystem, so they are not marked read-only. Every downloaded asset URL is re-checked against the same SSRF guard as the initial navigation.
 
 ## Quick start (npx)
 
@@ -187,7 +189,7 @@ npm run build
 
 The browser integration test runs when `CHROME_EXECUTABLE_PATH` is set. The remaining tests validate CSS token extraction, URL safeguards, session caching, and the exposed MCP contract without requiring a browser.
 
-For a full end-to-end smoke test of the built server over real stdio (tool listing, extraction, session-cache speedup, interaction capture):
+For a full end-to-end smoke test of the built server over real stdio (tool listing, extraction, session-cache speedup, interaction capture, motion sampling, crawling):
 
 ```bash
 npm run build
@@ -202,7 +204,9 @@ node scripts/cold-test.mjs https://your-target.example
 - Computed styles remain available when cross-origin stylesheet rules are inaccessible. Raw CSS variables are additionally recovered from readable stylesheet responses when possible.
 - Component recognition is semantic and heuristic. `inspect_component` provides the exact follow-up data when a family needs closer analysis.
 - Downloaded assets are the original copyrighted files. Reuse them only where you have the right to; `extract_assets` is a copy tool, not a licensing check.
-- `extract_animations` reports scroll reveals by diffing computed styles before and after scrolling. It captures the visible start/end state of an effect, not the exact JS timeline that drives it; the detected library name tells you how to reproduce it.
+- `extract_animations` reports scroll reveals by diffing computed styles before and after scrolling. It captures the visible start/end state of an effect, not the exact JS timeline that drives it; the detected library name tells you how to reproduce it. `capture_motion` fills that gap by sampling the page over time.
+- `capture_motion` samples in real wall-clock time (interval floor 100 ms), so very fast animations yield few distinct frames — the per-frame numeric style curves still capture them. GSAP drives elements from its own ticker and never appears in the Web Animations API inventory; its motion shows up in the frame strip and the numeric curves instead.
+- `crawl_site` follows `a[href]` links only (SPAs that navigate from click handlers need `capture_interactions`) and does not consult robots.txt — it is an interactive agent tool with small page caps, not a bulk crawler.
 - Interaction states in `inspect_component` are captured via Chromium DevTools Protocol and are therefore Chromium-only.
 
 ## License

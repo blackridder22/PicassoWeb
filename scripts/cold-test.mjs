@@ -26,7 +26,7 @@ await client.connect(transport);
 
 try {
   const { tools } = await client.listTools();
-  check("server publishes 12 tools", tools.length === 12, tools.map((tool) => tool.name).join(", "));
+  check("server publishes 14 tools", tools.length === 14, tools.map((tool) => tool.name).join(", "));
 
   const t0 = Date.now();
   const analyze = parse(await client.callTool({ name: "analyze_site", arguments: { url, maxElements: 1500 } }));
@@ -56,6 +56,25 @@ try {
   if (first) {
     console.log(`      e.g. "${first.trigger.text || first.trigger.selector}" (${first.trigger.reason}) revealed: ${first.revealed.map((r) => r.selector).slice(0, 3).join(" | ")}`);
   }
+
+  const motion = parse(
+    await client.callTool({
+      name: "capture_motion",
+      arguments: { url, trigger: "load", samples: 4, intervalMs: 150, maxInlineFrames: 0 },
+    }),
+  );
+  check(
+    "capture_motion samples a frame strip",
+    motion.frames.length === 4,
+    `${motion.frames.length} frames, ${motion.animations.length} WAAPI animations, ${motion.trackedElements.length} moving elements`,
+  );
+
+  const crawl = parse(await client.callTool({ name: "crawl_site", arguments: { url, maxPages: 2 } }));
+  check(
+    "crawl_site merges a site-wide design system",
+    crawl.pagesCrawled >= 1 && crawl.designSystem.sharedColors.length > 0,
+    `${crawl.pagesCrawled} pages, ${crawl.designSystem.sharedColors.length} shared colors, ${crawl.skipped.length} skipped links`,
+  );
 } finally {
   await client.close();
 }
