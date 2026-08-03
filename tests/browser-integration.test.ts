@@ -1,6 +1,6 @@
-import { createServer as createHttpServer, type Server } from "node:http";
 import { afterAll, describe, expect, it } from "vitest";
 import { DesignAnalyzer } from "../src/analyzer.js";
+import { serveFixture } from "./helpers/fixture-server.js";
 
 const browserAvailable = Boolean(process.env.CHROME_EXECUTABLE_PATH);
 const analyzer = new DesignAnalyzer();
@@ -8,23 +8,6 @@ const analyzer = new DesignAnalyzer();
 afterAll(async () => {
   await analyzer.close();
 });
-
-/** Serve a map of path -> HTML on an ephemeral localhost port. */
-async function serveFixture(pages: Record<string, string>): Promise<{ baseUrl: string; server: Server }> {
-  const server = createHttpServer((request, response) => {
-    const pathName = new URL(request.url ?? "/", "http://localhost").pathname;
-    const body = pages[pathName];
-    if (body === undefined) {
-      response.writeHead(404, { "content-type": "text/plain" }).end("not found");
-      return;
-    }
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(body);
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("Fixture server did not bind a port.");
-  return { baseUrl: `http://127.0.0.1:${address.port}`, server };
-}
 
 describe.skipIf(!browserAvailable)("browser extraction", () => {
   it("extracts computed design data from rendered HTML", async () => {
@@ -73,7 +56,7 @@ describe.skipIf(!browserAvailable)("browser extraction", () => {
         expect.objectContaining({ type: "button", count: 1 }),
       ]),
     );
-  });
+  }, 60_000);
 });
 
 describe.skipIf(!browserAvailable)("capture_motion integration", () => {

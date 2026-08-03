@@ -1,3 +1,10 @@
+import type { LayoutNode } from "./tools/extract-layout/types.js";
+
+export type { CompareResult } from "./tools/compare-replica/types.js";
+export type { AnimationExtraction, ElementMotion, KeyframeAnimation, ScrollReveal } from "./tools/extract-animations/types.js";
+export type { LayoutExtraction, LayoutNode } from "./tools/extract-layout/types.js";
+export type { ComponentInspection } from "./tools/inspect-component/types.js";
+
 export type UsageKind =
   | "text"
   | "background"
@@ -90,33 +97,6 @@ export interface SiteAnalysis {
   warnings: string[];
 }
 
-export interface ComponentInspection {
-  metadata: Pick<SiteMetadata, "requestedUrl" | "finalUrl" | "title" | "analyzedAt">;
-  selector: string;
-  matches: number;
-  elements: Array<{
-    selector: string;
-    tagName: string;
-    role?: string;
-    text: string;
-    attributes: Record<string, string>;
-    bounds: { x: number; y: number; width: number; height: number };
-    computedStyles: Record<string, string>;
-    pseudoElements: {
-      before: Record<string, string> | null;
-      after: Record<string, string> | null;
-    };
-    childStructure: string[];
-    outerHtml: string;
-    states?: {
-      hover?: Record<string, string>;
-      focus?: Record<string, string>;
-      active?: Record<string, string>;
-    };
-  }>;
-  warnings: string[];
-}
-
 export interface AnalyzeOptions {
   maxElements: number;
   maxComponentExamples: number;
@@ -170,65 +150,6 @@ export interface AssetExtraction {
   warnings: string[];
 }
 
-export interface KeyframeAnimation {
-  name: string;
-  frames: Array<{ offset: string; styles: Record<string, string> }>;
-}
-
-export interface ElementMotion {
-  selector: string;
-  animations: Array<{
-    name: string;
-    duration: string;
-    timingFunction: string;
-    delay: string;
-    iterationCount: string;
-    direction: string;
-    fillMode: string;
-  }>;
-  transitions: Array<{
-    property: string;
-    duration: string;
-    timingFunction: string;
-    delay: string;
-  }>;
-}
-
-export interface ScrollReveal {
-  selector: string;
-  initial: Record<string, string>;
-  final: Record<string, string>;
-}
-
-export interface AnimationExtraction {
-  metadata: ToolMetadata;
-  keyframes: KeyframeAnimation[];
-  animatedElements: ElementMotion[];
-  scrollReveals: ScrollReveal[];
-  libraries: Array<{ name: string; evidence: string; selectors: string[] }>;
-  warnings: string[];
-}
-
-export interface LayoutNode {
-  tag: string;
-  id?: string;
-  classes?: string[];
-  role?: string;
-  section?: string;
-  text?: string;
-  bounds: { x: number; y: number; width: number; height: number };
-  styles: Record<string, string>;
-  children?: LayoutNode[];
-}
-
-export interface LayoutExtraction {
-  metadata: ToolMetadata;
-  root: LayoutNode | null;
-  nodeCount: number;
-  truncated: boolean;
-  warnings: string[];
-}
-
 export interface InteractionCapture {
   metadata: ToolMetadata;
   triggersFound: number;
@@ -262,24 +183,6 @@ export interface ResponsiveExtraction {
     layout: LayoutNode | null;
     screenshotPath?: string;
   }>;
-  warnings: string[];
-}
-
-export interface CompareResult {
-  metadata: {
-    originalUrl: string;
-    replicaSource: string;
-    analyzedAt: string;
-  };
-  viewport: { width: number; height: number };
-  original: { width: number; height: number };
-  replica: { width: number; height: number };
-  compared: { width: number; height: number };
-  matchPercent: number;
-  mismatchedPixels: number;
-  totalPixels: number;
-  worstRegions: Array<{ x: number; y: number; width: number; height: number; mismatchPercent: number }>;
-  diffImage?: { mimeType: string; data: string };
   warnings: string[];
 }
 

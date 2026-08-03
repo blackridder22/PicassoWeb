@@ -1,12 +1,18 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
 import { DesignAnalyzer } from "./analyzer.js";
-import { formatError } from "./errors.js";
-
-const viewportFields = {
-  viewportWidth: z.number().int().min(320).max(3_840).default(1_440).describe("Browser viewport width in CSS pixels."),
-  viewportHeight: z.number().int().min(320).max(3_840).default(900).describe("Browser viewport height in CSS pixels."),
-};
+import { registerCompareReplica } from "./tools/compare-replica/register.js";
+import { registerExtractAnimations } from "./tools/extract-animations/register.js";
+import { registerExtractLayout } from "./tools/extract-layout/register.js";
+import { registerInspectComponent } from "./tools/inspect-component/register.js";
+import {
+  errorResult,
+  imageResult,
+  navigationFields,
+  navCoreFields,
+  textResult,
+  viewportFields,
+} from "./tools/shared/server-utils.js";
 
 const extractionFields = {
   maxElements: z.number().int().min(100).max(10_000).default(2_500).describe("Maximum DOM elements to analyze."),
@@ -14,50 +20,13 @@ const extractionFields = {
   includeHidden: z.boolean().default(false).describe("Include elements hidden by CSS or layout."),
 };
 
-const navCoreFields = {
-  timeoutMs: z.number().int().min(1_000).max(120_000).default(30_000).describe("Navigation timeout in milliseconds."),
-  waitUntil: z.enum(["domcontentloaded", "load", "networkidle"]).default("domcontentloaded").describe("Page lifecycle event to await before extraction."),
-  userAgent: z.string().min(1).max(500).optional().describe("Optional browser user-agent override."),
-  allowPrivateNetwork: z.boolean().default(false).describe("Allow localhost and private-network URLs. Enable only for trusted sites."),
-};
-
-const navigationFields = {
-  ...navCoreFields,
-  autoScroll: z.boolean().default(true).describe("Scroll through the page before extraction to trigger lazy-rendered content."),
-  maxScrolls: z.number().int().min(1).max(50).default(20).describe("Maximum viewport-sized scroll steps when autoScroll is enabled."),
-};
-
-function textResult(value: unknown) {
-  return {
-    content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
-    structuredContent: { result: value },
-  };
-}
-
-function imageResult(value: unknown, images: Array<{ mimeType: string; data: string }>) {
-  return {
-    content: [
-      ...images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType })),
-      { type: "text" as const, text: JSON.stringify(value, null, 2) },
-    ],
-    structuredContent: { result: value },
-  };
-}
-
-function errorResult(error: unknown) {
-  return {
-    isError: true as const,
-    content: [{ type: "text" as const, text: formatError(error) }],
-  };
-}
-
 export function createServer(analyzer = new DesignAnalyzer()): {
   server: McpServer;
   close: () => Promise<void>;
 } {
   const server = new McpServer({
     name: "picassoweb-mcp",
-    version: "0.9.0",
+    version: "0.10.0",
   });
 
   server.registerTool(
@@ -143,49 +112,7 @@ export function createServer(analyzer = new DesignAnalyzer()): {
     },
   );
 
-  server.registerTool(
-    "inspect_component",
-    {
-      title: "Inspect website component",
-      description:
-        "Inspect elements matching a CSS selector on a live website. Returns bounds, selected computed styles, attributes, pseudo-elements, child structure, and a bounded HTML sample.",
-      inputSchema: {
-        url: z.url().describe("Absolute http:// or https:// URL to inspect."),
-        selector: z.string().min(1).max(1_000).describe("CSS selector for the component, for example '.pricing-card' or 'header nav'."),
-        maxMatches: z.number().int().min(1).max(25).default(5).describe("Maximum matching elements to return in detail."),
-        includeStates: z.boolean().default(true).describe("Capture :hover, :focus, and :active computed styles via CDP (Chromium)."),
-        ...viewportFields,
-        ...navigationFields,
-      },
-      outputSchema: { result: z.unknown() },
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true,
-      },
-    },
-    async (input) => {
-      try {
-        const result = await analyzer.inspectComponent({
-          url: input.url,
-          selector: input.selector,
-          maxMatches: input.maxMatches,
-          includeStates: input.includeStates,
-          timeoutMs: input.timeoutMs,
-          waitUntil: input.waitUntil,
-          viewport: { width: input.viewportWidth, height: input.viewportHeight },
-          userAgent: input.userAgent,
-          allowPrivateNetwork: input.allowPrivateNetwork,
-          autoScroll: input.autoScroll,
-          maxScrolls: input.maxScrolls,
-        });
-        return textResult(result);
-      } catch (error) {
-        return errorResult(error);
-      }
-    },
-  );
+  registerInspectComponent(server, analyzer);
 
   server.registerTool(
     "capture_screenshot",
@@ -275,81 +202,9 @@ export function createServer(analyzer = new DesignAnalyzer()): {
     },
   );
 
-  server.registerTool(
-    "extract_animations",
-    {
-      title: "Extract website animations",
-      description:
-        "Extract a website's motion design: @keyframes definitions, per-element animation and transition settings, detected animation libraries (GSAP, Framer Motion, AOS, Lottie, CSS scroll-driven), and scroll-triggered reveal effects captured by comparing styles before and after scrolling.",
-      inputSchema: {
-        url: z.url().describe("Absolute http:// or https:// URL to analyze."),
-        maxElements: z.number().int().min(100).max(10_000).default(2_500).describe("Maximum DOM elements to scan for motion styles."),
-        includeScrollEffects: z.boolean().default(true).describe("Scroll the page and report elements whose motion styles change on reveal."),
-        ...viewportFields,
-        ...navigationFields,
-      },
-      outputSchema: { result: z.unknown() },
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    },
-    async (input) => {
-      try {
-        const result = await analyzer.extractAnimations({
-          url: input.url,
-          maxElements: input.maxElements,
-          includeScrollEffects: input.includeScrollEffects,
-          timeoutMs: input.timeoutMs,
-          waitUntil: input.waitUntil,
-          viewport: { width: input.viewportWidth, height: input.viewportHeight },
-          userAgent: input.userAgent,
-          allowPrivateNetwork: input.allowPrivateNetwork,
-          autoScroll: input.autoScroll,
-          maxScrolls: input.maxScrolls,
-        });
-        return textResult(result);
-      } catch (error) {
-        return errorResult(error);
-      }
-    },
-  );
+  registerExtractAnimations(server, analyzer);
 
-  server.registerTool(
-    "extract_layout",
-    {
-      title: "Extract website layout tree",
-      description:
-        "Return a simplified DOM tree of a page (or a subtree) with only layout-relevant computed styles per node (flex/grid, sizing, spacing, positioning) and section labels. Shows how the page is structured, not just its tokens.",
-      inputSchema: {
-        url: z.url().describe("Absolute http:// or https:// URL to analyze."),
-        rootSelector: z.string().min(1).max(1_000).default("body").describe("Selector for the subtree root."),
-        maxDepth: z.number().int().min(1).max(20).default(8).describe("Maximum tree depth to descend."),
-        maxNodes: z.number().int().min(10).max(4_000).default(400).describe("Maximum nodes to include."),
-        ...viewportFields,
-        ...navigationFields,
-      },
-      outputSchema: { result: z.unknown() },
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    },
-    async (input) => {
-      try {
-        const result = await analyzer.extractLayout({
-          url: input.url,
-          rootSelector: input.rootSelector,
-          maxDepth: input.maxDepth,
-          maxNodes: input.maxNodes,
-          timeoutMs: input.timeoutMs,
-          waitUntil: input.waitUntil,
-          viewport: { width: input.viewportWidth, height: input.viewportHeight },
-          userAgent: input.userAgent,
-          allowPrivateNetwork: input.allowPrivateNetwork,
-          autoScroll: input.autoScroll,
-          maxScrolls: input.maxScrolls,
-        });
-        return textResult(result);
-      } catch (error) {
-        return errorResult(error);
-      }
-    },
-  );
+  registerExtractLayout(server, analyzer);
 
   server.registerTool(
     "clone_section",
@@ -494,54 +349,7 @@ export function createServer(analyzer = new DesignAnalyzer()): {
     },
   );
 
-  server.registerTool(
-    "compare_replica",
-    {
-      title: "Compare replica against original",
-      description:
-        "Screenshot the original website and a replica (local file or URL) at the same viewport with animations frozen, then pixel-diff them. Returns a match percentage, the worst-matching regions with coordinates, and a visual diff image. Use in a loop: build, compare, fix the worst regions, repeat.",
-      inputSchema: {
-        originalUrl: z.url().describe("Absolute http:// or https:// URL of the original website."),
-        replicaUrl: z.string().min(1).max(2_000).optional().describe("URL of the replica, e.g. http://localhost:5173. Provide this or replicaPath."),
-        replicaPath: z.string().min(1).max(1_000).optional().describe("Absolute path to a local replica HTML file. Provide this or replicaUrl."),
-        fullPage: z.boolean().default(true).describe("Compare the full page instead of only the viewport."),
-        maxHeightPx: z.number().int().min(1_000).max(20_000).default(8_000).describe("Cap on the compared page height."),
-        threshold: z.number().int().min(0).max(765).default(30).describe("Per-pixel RGB delta (sum of channel differences) above which a pixel counts as mismatched."),
-        allowPrivateReplica: z.boolean().default(true).describe("Allow localhost/private replica URLs (the usual case for a dev server)."),
-        ...viewportFields,
-        ...navigationFields,
-      },
-      outputSchema: { result: z.unknown() },
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    },
-    async (input) => {
-      try {
-        const result = await analyzer.compareReplica({
-          originalUrl: input.originalUrl,
-          replicaUrl: input.replicaUrl,
-          replicaPath: input.replicaPath,
-          fullPage: input.fullPage,
-          maxHeightPx: input.maxHeightPx,
-          threshold: input.threshold,
-          allowPrivateReplica: input.allowPrivateReplica,
-          timeoutMs: input.timeoutMs,
-          waitUntil: input.waitUntil,
-          viewport: { width: input.viewportWidth, height: input.viewportHeight },
-          userAgent: input.userAgent,
-          allowPrivateNetwork: input.allowPrivateNetwork,
-          autoScroll: input.autoScroll,
-          maxScrolls: input.maxScrolls,
-        });
-        if (result.diffImage) {
-          const { diffImage, ...rest } = result;
-          return imageResult(rest, [diffImage]);
-        }
-        return textResult(result);
-      } catch (error) {
-        return errorResult(error);
-      }
-    },
-  );
+  registerCompareReplica(server, analyzer);
 
   server.registerTool(
     "create_replication_kit",

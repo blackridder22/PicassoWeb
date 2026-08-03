@@ -1,10 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import type { BrowserContext, Page } from "playwright";
+import type { Page } from "playwright";
 import { BrowserManager, loadHtmlPage, loadRemotePage, type LoadedPage, type WaitUntil } from "./browser.js";
 import { downloadAssets } from "./assets.js";
-import { diffScreenshotsInPage } from "./compare.js";
 import { buildRootVariableBlock, extractCssVariables, extractFontFaceUrls, extractKeyframes, mergeCssVariables } from "./css.js";
 import { CrawlFrontier, buildSiteMd, digestAnalysis, isSameOrigin, mergeSiteDesign, normalizeCrawlUrl, slugForUrl, type PageDesignDigest } from "./crawl.js";
 import { UserFacingError } from "./errors.js";
@@ -22,7 +20,6 @@ import {
   extractMediaQueriesInPage,
   extractSiteInPage,
   findInteractionTriggersInPage,
-  inspectComponentInPage,
   markVisibilityBaselineInPage,
   pickMotionTargetsInPage,
   sampleTrackedStylesInPage,
@@ -30,6 +27,16 @@ import {
 } from "./page-extractors.js";
 import { extractMediaConditionsFromCss, mergeMediaQueries, parseBreakpoints } from "./responsive.js";
 import { PageSessionCache } from "./session.js";
+import { runCompareReplica, type CompareOptions } from "./tools/compare-replica/run.js";
+import { runExtractAnimations, type AnimationOptions } from "./tools/extract-animations/run.js";
+import { runExtractLayout, type LayoutOptions } from "./tools/extract-layout/run.js";
+import { runInspectComponent, type InspectRemoteOptions } from "./tools/inspect-component/run.js";
+import type { RemoteNavigationOptions, ToolHost } from "./tools/shared/host.js";
+
+export type { CompareOptions } from "./tools/compare-replica/run.js";
+export type { AnimationOptions } from "./tools/extract-animations/run.js";
+export type { LayoutOptions } from "./tools/extract-layout/run.js";
+export type { InspectRemoteOptions } from "./tools/inspect-component/run.js";
 import type {
   AnalyzeOptions,
   AnimationExtraction,
@@ -71,30 +78,7 @@ export interface HtmlSourceOptions extends AnalyzeOptions {
   viewport: { width: number; height: number };
 }
 
-export interface InspectRemoteOptions {
-  url: string;
-  selector: string;
-  maxMatches: number;
-  includeStates: boolean;
-  timeoutMs: number;
-  waitUntil: WaitUntil;
-  viewport: { width: number; height: number };
-  userAgent?: string | undefined;
-  allowPrivateNetwork: boolean;
-  autoScroll: boolean;
-  maxScrolls: number;
-}
-
-interface RemoteNavOptions {
-  url: string;
-  timeoutMs: number;
-  waitUntil: WaitUntil;
-  viewport: { width: number; height: number };
-  userAgent?: string | undefined;
-  allowPrivateNetwork: boolean;
-  autoScroll: boolean;
-  maxScrolls: number;
-}
+type RemoteNavOptions = RemoteNavigationOptions;
 
 export interface ScreenshotOptions extends RemoteNavOptions {
   mode: "viewport" | "fullPage" | "element";
@@ -109,17 +93,6 @@ export interface AssetOptions extends RemoteNavOptions {
   maxAssets: number;
   maxBytesPerAsset: number;
   maxSvgBytes: number;
-}
-
-export interface AnimationOptions extends RemoteNavOptions {
-  maxElements: number;
-  includeScrollEffects: boolean;
-}
-
-export interface LayoutOptions extends RemoteNavOptions {
-  rootSelector: string;
-  maxDepth: number;
-  maxNodes: number;
 }
 
 export interface CloneOptions extends RemoteNavOptions {
@@ -143,23 +116,6 @@ export interface InteractionCaptureOptions extends RemoteNavOptions {
   outputDir?: string | undefined;
   maxInlineScreenshots: number;
   settleMs: number;
-}
-
-export interface CompareOptions {
-  originalUrl: string;
-  replicaUrl?: string | undefined;
-  replicaPath?: string | undefined;
-  fullPage: boolean;
-  maxHeightPx: number;
-  threshold: number;
-  allowPrivateReplica: boolean;
-  timeoutMs: number;
-  waitUntil: WaitUntil;
-  viewport: { width: number; height: number };
-  userAgent?: string | undefined;
-  allowPrivateNetwork: boolean;
-  autoScroll: boolean;
-  maxScrolls: number;
 }
 
 export interface KitOptions extends RemoteNavOptions {
@@ -261,7 +217,7 @@ async function buildAnalysis(
   }
 }
 
-export class DesignAnalyzer {
+export class DesignAnalyzer implements ToolHost {
   private readonly sessions: PageSessionCache<RemoteNavOptions>;
 
   constructor(private readonly browsers = new BrowserManager()) {
@@ -272,7 +228,8 @@ export class DesignAnalyzer {
    * Run `fn` against a possibly-cached page session for this URL/viewport. Errors mark
    * the session dirty (closed) since the page state is unknown afterwards.
    */
-  private async withSession<T>(
+  /** @internal Tool modules use the same LRU/TTL session lifecycle as the analyzer. */
+  async withSession<T>(
     options: RemoteNavOptions,
     fn: (loaded: LoadedPage, cacheNote: string | null) => Promise<T>,
   ): Promise<T> {
@@ -289,6 +246,16 @@ export class DesignAnalyzer {
     } finally {
       await acquired.release(dirty);
     }
+  }
+
+  /** @internal Load a fresh guarded remote page for stateful tools. */
+  async loadPage(options: RemoteNavigationOptions): Promise<LoadedPage> {
+    return loadRemotePage(this.browsers, options);
+  }
+
+  /** @internal Open a fresh browser context/page for local or independently guarded sources. */
+  async newPage(options: Parameters<BrowserManager["newPage"]>[0]) {
+    return this.browsers.newPage(options);
   }
 
   async analyzeSite(options: RemoteSourceOptions): Promise<SiteAnalysis> {
@@ -312,37 +279,7 @@ export class DesignAnalyzer {
   }
 
   async inspectComponent(options: InspectRemoteOptions): Promise<ComponentInspection> {
-    return this.withSession(options, async (loaded, cacheNote) => {
-      if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
-      await waitForFonts(loaded.page);
-      const pageResult = await loaded.page.evaluate(inspectComponentInPage, {
-        selector: options.selector,
-        maxMatches: options.maxMatches,
-      });
-      const warnings = [...loaded.warnings, ...(pageResult.warning ? [pageResult.warning] : [])];
-
-      const states = options.includeStates
-        ? await captureInteractionStates(loaded.page, options.selector, options.maxMatches).catch((error) => {
-            warnings.push(`Interaction-state capture failed: ${error instanceof Error ? error.message : String(error)}`);
-            return [] as Array<ComponentInspection["elements"][number]["states"]>;
-          })
-        : [];
-
-      const elements = pageResult.elements.map((element, index) => {
-        const enriched = { ...element } as ComponentInspection["elements"][number];
-        if (states[index]) enriched.states = states[index];
-        return enriched;
-      });
-
-      if (cacheNote) warnings.push(cacheNote);
-      return {
-        metadata: toMetadata(loaded, await loaded.page.title()),
-        selector: pageResult.selector,
-        matches: pageResult.matches,
-        elements,
-        warnings,
-      };
-    });
+    return runInspectComponent(this, options);
   }
 
   async captureScreenshot(options: ScreenshotOptions): Promise<ScreenshotResult> {
@@ -439,46 +376,11 @@ export class DesignAnalyzer {
   }
 
   async extractAnimations(options: AnimationOptions): Promise<AnimationExtraction> {
-    return this.withSession(options, async (loaded, cacheNote) => {
-      await waitForFonts(loaded.page);
-      const snapshot = await loaded.page.evaluate(extractAnimationsInPage, {
-        maxElements: options.maxElements,
-        includeScrollEffects: options.includeScrollEffects,
-        maxScrolls: options.maxScrolls,
-      });
-
-      // Raw-CSS fallback picks up @keyframes from cross-origin sheets the CSSOM hid.
-      const known = new Set(snapshot.keyframes.map((frame) => frame.name));
-      const fallback = extractKeyframes(loaded.cssTexts).filter((frame) => !known.has(frame.name));
-
-      return {
-        metadata: toMetadata(loaded, await loaded.page.title()),
-        keyframes: [...snapshot.keyframes, ...fallback],
-        animatedElements: snapshot.animatedElements,
-        scrollReveals: snapshot.scrollReveals,
-        libraries: snapshot.libraries,
-        warnings: [...loaded.warnings, ...snapshot.warnings, ...(cacheNote ? [cacheNote] : [])],
-      };
-    });
+    return runExtractAnimations(this, options);
   }
 
   async extractLayout(options: LayoutOptions): Promise<LayoutExtraction> {
-    return this.withSession(options, async (loaded, cacheNote) => {
-      if (options.autoScroll) await autoScrollPage(loaded.page, options.maxScrolls);
-      await waitForFonts(loaded.page);
-      const snapshot = await loaded.page.evaluate(extractLayoutInPage, {
-        rootSelector: options.rootSelector,
-        maxDepth: options.maxDepth,
-        maxNodes: options.maxNodes,
-      });
-      return {
-        metadata: toMetadata(loaded, await loaded.page.title()),
-        root: snapshot.root,
-        nodeCount: snapshot.nodeCount,
-        truncated: snapshot.truncated,
-        warnings: [...loaded.warnings, ...snapshot.warnings, ...(cacheNote ? [cacheNote] : [])],
-      };
-    });
+    return runExtractLayout(this, options);
   }
 
   async cloneSection(options: CloneOptions): Promise<SectionClone> {
@@ -692,60 +594,7 @@ export class DesignAnalyzer {
   }
 
   async compareReplica(options: CompareOptions): Promise<CompareResult> {
-    const sources = [options.replicaUrl, options.replicaPath].filter(Boolean);
-    if (sources.length !== 1) {
-      throw new UserFacingError("Provide exactly one of replicaUrl or replicaPath.");
-    }
-
-    const original = await loadRemotePage(this.browsers, { ...options, url: options.originalUrl });
-    try {
-      const warnings = [...original.warnings];
-      const shotOriginal = await captureForCompare(original.page, options, warnings);
-      const replica = await this.loadReplicaPage(options);
-      try {
-        const shotReplica = await captureForCompare(replica.page, options, warnings);
-        if (Math.abs(shotOriginal.pageHeight - shotReplica.pageHeight) > shotOriginal.pageHeight * 0.02) {
-          warnings.push(
-            `Page heights differ: original ${shotOriginal.pageHeight}px vs replica ${shotReplica.pageHeight}px. Only the overlapping region was compared.`,
-          );
-        }
-
-        // The diff runs on a fresh blank page (no site CSP to block data: images).
-        const diffPage = await original.context.newPage();
-        const diff = await diffPage.evaluate(diffScreenshotsInPage, {
-          imageA: `data:image/png;base64,${shotOriginal.data}`,
-          imageB: `data:image/png;base64,${shotReplica.data}`,
-          threshold: options.threshold,
-          cellSizePx: 200,
-          maxRegions: 12,
-        });
-
-        const matchPercent = diff.totalPixels
-          ? Math.round((1 - diff.mismatchedPixels / diff.totalPixels) * 10_000) / 100
-          : 0;
-        return {
-          metadata: {
-            originalUrl: original.finalUrl,
-            replicaSource: replica.source,
-            analyzedAt: new Date().toISOString(),
-          },
-          viewport: options.viewport,
-          original: { width: shotOriginal.width, height: shotOriginal.height },
-          replica: { width: shotReplica.width, height: shotReplica.height },
-          compared: { width: diff.width, height: diff.height },
-          matchPercent,
-          mismatchedPixels: diff.mismatchedPixels,
-          totalPixels: diff.totalPixels,
-          worstRegions: diff.worstRegions,
-          ...(diff.diffImage ? { diffImage: { mimeType: "image/png", data: diff.diffImage } } : {}),
-          warnings,
-        };
-      } finally {
-        await replica.context.close();
-      }
-    } finally {
-      await original.context.close();
-    }
+    return runCompareReplica(this, options);
   }
 
   async createReplicationKit(options: KitOptions): Promise<ReplicationKit> {
@@ -1204,137 +1053,9 @@ export class DesignAnalyzer {
     return result;
   }
 
-  private async loadReplicaPage(options: CompareOptions): Promise<{ context: BrowserContext; page: Page; source: string }> {
-    const { context, page } = await this.browsers.newPage({ viewport: options.viewport });
-    try {
-      if (options.replicaPath) {
-        const resolved = path.resolve(options.replicaPath);
-        await page.goto(pathToFileURL(resolved).href, { timeout: options.timeoutMs, waitUntil: "load" });
-        return { context, page, source: resolved };
-      }
-      const url = await assertUrlAllowed(options.replicaUrl!, options.allowPrivateReplica);
-      await page.goto(url.href, { timeout: options.timeoutMs, waitUntil: options.waitUntil });
-      return { context, page, source: url.href };
-    } catch (error) {
-      await context.close();
-      throw error;
-    }
-  }
-
   async close(): Promise<void> {
     await this.sessions.closeAll();
     await this.browsers.close();
-  }
-}
-
-/**
- * Deterministic screenshot for diffing: freeze animations/transitions, pause videos,
- * scroll to the top, and capture PNG of the overlapping page region.
- */
-async function captureForCompare(
-  page: Page,
-  options: Pick<CompareOptions, "fullPage" | "maxHeightPx" | "viewport" | "autoScroll" | "maxScrolls">,
-  warnings: string[],
-): Promise<{ data: string; width: number; height: number; pageHeight: number }> {
-  if (options.autoScroll) await autoScrollPage(page, options.maxScrolls);
-  await waitForFonts(page);
-  await page
-    .addStyleTag({
-      content:
-        "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}html{scroll-behavior:auto!important}",
-    })
-    .catch(() => {
-      warnings.push("Could not inject the animation-freeze style (likely CSP); the diff may include moving elements.");
-    });
-  await page
-    .evaluate(() => {
-      for (const video of document.querySelectorAll("video")) video.pause();
-      window.scrollTo(0, 0);
-    })
-    .catch(() => undefined);
-  await page.waitForTimeout(150);
-
-  const dims = await page.evaluate(() => ({
-    width: document.documentElement.scrollWidth,
-    height: document.documentElement.scrollHeight,
-  }));
-  const height = options.fullPage ? Math.min(dims.height, options.maxHeightPx) : options.viewport.height;
-  const buffer = await page.screenshot({
-    type: "png",
-    clip: { x: 0, y: 0, width: options.viewport.width, height },
-  });
-  return { data: buffer.toString("base64"), width: options.viewport.width, height, pageHeight: dims.height };
-}
-
-const STATE_PROPS = [
-  "color",
-  "background-color",
-  "background-image",
-  "border-top-color",
-  "border-bottom-color",
-  "box-shadow",
-  "opacity",
-  "transform",
-  "text-decoration-color",
-  "outline-color",
-  "filter",
-  "scale",
-];
-
-/**
- * Force :hover / :focus / :active on each matched node via CDP and report the computed
- * style properties that change relative to the resting state. Chromium-only.
- */
-async function captureInteractionStates(
-  page: Page,
-  selector: string,
-  maxMatches: number,
-): Promise<Array<ComponentInspection["elements"][number]["states"]>> {
-  const cdp = await page.context().newCDPSession(page);
-  try {
-    await cdp.send("DOM.enable");
-    await cdp.send("CSS.enable");
-    const { root } = (await cdp.send("DOM.getDocument", { depth: -1 })) as { root: { nodeId: number } };
-    const { nodeIds } = (await cdp.send("DOM.querySelectorAll", { nodeId: root.nodeId, selector })) as {
-      nodeIds: number[];
-    };
-
-    const styleMap = async (nodeId: number, pseudo: string[]): Promise<Record<string, string>> => {
-      if (pseudo.length) await cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: pseudo });
-      const { computedStyle } = (await cdp.send("CSS.getComputedStyleForNode", { nodeId })) as {
-        computedStyle: Array<{ name: string; value: string }>;
-      };
-      if (pseudo.length) await cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
-      const map: Record<string, string> = {};
-      for (const { name, value } of computedStyle) {
-        if (STATE_PROPS.includes(name)) map[name] = value;
-      }
-      return map;
-    };
-
-    const diff = (base: Record<string, string>, state: Record<string, string>): Record<string, string> | null => {
-      const changed: Record<string, string> = {};
-      for (const property of STATE_PROPS) {
-        if (state[property] !== undefined && state[property] !== base[property]) changed[property] = state[property]!;
-      }
-      return Object.keys(changed).length ? changed : null;
-    };
-
-    const results: Array<ComponentInspection["elements"][number]["states"]> = [];
-    for (const nodeId of nodeIds.slice(0, maxMatches)) {
-      const base = await styleMap(nodeId, []);
-      const hover = diff(base, await styleMap(nodeId, ["hover"]));
-      const focus = diff(base, await styleMap(nodeId, ["focus", "focus-visible"]));
-      const active = diff(base, await styleMap(nodeId, ["hover", "active"]));
-      results.push({
-        ...(hover ? { hover } : {}),
-        ...(focus ? { focus } : {}),
-        ...(active ? { active } : {}),
-      });
-    }
-    return results;
-  } finally {
-    await cdp.detach().catch(() => undefined);
   }
 }
 

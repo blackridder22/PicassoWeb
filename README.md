@@ -11,7 +11,7 @@ PicassoWeb opens a website in Chromium and turns its rendered interface into eve
 - CSS custom properties classified as color, typography, spacing, radius, shadow, or other tokens.
 - Common border radii, box shadows, margins, padding, and gaps.
 - Component families such as buttons, inputs, cards, navigation, headers, footers, modals, tabs, accordions, badges, avatars, forms, tables, heroes, and pagination.
-- Detailed inspection of a chosen CSS selector, including computed styles, bounds, attributes, pseudo-elements, child structure, and a bounded HTML sample.
+- Detailed inspection by CSS selector, accessible role/name, or text — including open shadow roots and same-origin frames — with computed styles, matched cascade rules, custom properties, box-model geometry, platform fonts, pseudo-elements, descendants, and interaction states.
 
 JavaScript-rendered pages are supported. By default, the analyzer also scrolls through the page to trigger lazy-rendered sections before extraction.
 
@@ -21,16 +21,16 @@ JavaScript-rendered pages are supported. By default, the analyzer also scrolls t
 | --- | --- |
 | `analyze_site` | Analyze a live `http://` or `https://` website. |
 | `analyze_html` | Render supplied HTML and optional CSS without making external requests. |
-| `inspect_component` | Inspect the elements matching a CSS selector on a live website. Also captures `:hover`, `:focus`, and `:active` computed styles (Chromium, via CDP) so interactive states can be reproduced. |
+| `inspect_component` | X-ray elements selected by CSS, accessible role/name, or text, optionally inside an iframe. Returns the V1 computed-style data plus matched cascade rules, CSS variables, box-model rectangles, platform fonts, and root/descendant `:hover`, `:focus`, and `:active` changes. Playwright CSS targeting pierces open shadow roots. |
 | `capture_screenshot` | Return a screenshot the client can look at: viewport, full page, or a single element by selector. Optionally saves the image to disk. |
 | `extract_assets` | Download the real images, background images, inline SVG icons/logos, videos, favicons, and web fonts into a local `assets/` folder with a `manifest.json` mapping each file to where it appears. Lets a replica reuse the exact original assets instead of re-drawing them. |
-| `extract_animations` | Extract `@keyframes`, per-element `animation`/`transition` settings, detected animation libraries (GSAP, Framer Motion, AOS, Lottie, CSS scroll-driven), and scroll-triggered reveal effects captured by diffing styles before and after scrolling. |
-| `extract_layout` | Return a simplified DOM tree with only layout-relevant computed styles per node (flex/grid, sizing, spacing, positioning) and section labels — how the page is structured, not just its tokens. |
+| `extract_animations` | Produce a settled, static motion census: joined `@keyframes` and users, numeric timings, a one-shot WAAPI inventory, optional hover/focus transition targets, scroll-timeline detail, detected libraries/reveals, and paste-ready generated CSS. Use `capture_motion` when the motion must be recorded over time. |
+| `extract_layout` | Return a breadth-first, layout-focused DOM tree with section labels, flex/grid container and item detail, scroll containers, sticky/fixed positioning, stacking contexts, clipped visible rectangles, opacity-hidden elements, and collapsed-wrapper counts. |
 | `clone_section` | Return a self-contained copy of one section: cleaned HTML (scripts/handlers stripped, inline SVG preserved, media URLs absolutized), scoped CSS matching that subtree plus the `@keyframes`/`@font-face`/`:root` CSS variables it depends on, its assets, and a screenshot. With `outputDir`, assets are downloaded and URLs rewritten to relative paths so the snippet renders standalone. |
 | `capture_interactions` | Find and operate interactive triggers (hamburger menus, dropdowns, modals, tabs, accordions), then capture what they reveal: selectors, bounds, HTML samples, and screenshots taken while the UI is open. Surfaces the parts of a design that never appear in a static extraction. |
 | `extract_responsive` | Extract how the site adapts across screen sizes: breakpoints derived from `@media` rules, a summary of each media query (condition, rule count, sample selectors), and a layout tree captured at each requested viewport width — with an optional screenshot per width. |
 | `create_replication_kit` | One-shot capture of everything, written to a folder: desktop + mobile screenshots, `assets/` with manifest, `design.json`, `layout.json` (desktop + mobile trees), `animations.json`, and a `REPLICATE.md` guide. Loads the page once, so it is much faster than calling the individual tools separately. |
-| `compare_replica` | The verification loop: screenshot the original and a replica (local file or URL) at the same viewport with animations frozen, pixel-diff them, and return a match percentage, the worst-matching regions with coordinates, and a visual diff image. Build → compare → fix the worst regions → repeat until it matches. |
+| `compare_replica` | Deterministically capture original and replica, then run an anti-aliasing-tolerant YIQ diff. Returns the visual diff, noise-aware counts, worst regions attributed to elements with style deltas, optional section-aligned scores, and a `selfCheck` mode for measuring the page's own noise floor. |
 | `capture_motion` | Capture how the page actually moves: a frame-strip of screenshots sampled over time after load, scroll, hover, or click, the Web Animations API inventory (`element.animate` / CSS animation / transition keyframes, timing, easing, play state), and per-frame numeric transform/opacity curves for animated elements. Catches JS-driven motion (GSAP, Framer Motion) that a static extraction cannot see. |
 | `crawl_site` | Crawl same-origin pages breadth-first and merge each page's design analysis into a site-wide design system: colors, fonts, and CSS variables shared across pages versus unique to one page, plus a page inventory with section outlines. With `outputDir`, writes per-page JSON + screenshots and a `SITE.md` naming the pages worth replicating individually. |
 
@@ -136,6 +136,17 @@ Inspect a component after the overview identifies a useful selector:
 }
 ```
 
+Targeting can instead use an accessible role/name or visible text, and can be scoped to an iframe. Exactly one of `selector`, `role`, or `text` is required. Component inspection now defaults `autoScroll` to `false`; if the target is not initially attached, PicassoWeb performs one lazy-content scroll and retries automatically.
+
+```json
+{
+  "url": "https://example.com",
+  "role": "button",
+  "roleName": "Sign in",
+  "frameSelector": "iframe.checkout"
+}
+```
+
 Analyze source supplied directly by an agent or another tool:
 
 ```json
@@ -204,10 +215,12 @@ node scripts/cold-test.mjs https://your-target.example
 - Computed styles remain available when cross-origin stylesheet rules are inaccessible. Raw CSS variables are additionally recovered from readable stylesheet responses when possible.
 - Component recognition is semantic and heuristic. `inspect_component` provides the exact follow-up data when a family needs closer analysis.
 - Downloaded assets are the original copyrighted files. Reuse them only where you have the right to; `extract_assets` is a copy tool, not a licensing check.
-- `extract_animations` reports scroll reveals by diffing computed styles before and after scrolling. It captures the visible start/end state of an effect, not the exact JS timeline that drives it; the detected library name tells you how to reproduce it. `capture_motion` fills that gap by sampling the page over time.
+- `extract_animations` is a static census: its WAAPI data is a one-shot settled snapshot and its scroll-reveal data captures visible start/end values, not the exact JS timeline. `capture_motion` is the complementary dynamic recorder for frame strips, numeric curves, reload/entry motion, and timeline behavior over time.
+- `extract_layout` reports stacking-context evidence, `z-index`, and DOM order, but does not calculate the browser's exact global paint order.
 - `capture_motion` samples in real wall-clock time (interval floor 100 ms), so very fast animations yield few distinct frames — the per-frame numeric style curves still capture them. GSAP drives elements from its own ticker and never appears in the Web Animations API inventory; its motion shows up in the frame strip and the numeric curves instead.
 - `crawl_site` follows `a[href]` links only (SPAs that navigate from click handlers need `capture_interactions`) and does not consult robots.txt — it is an interactive agent tool with small page caps, not a bulk crawler.
-- Interaction states in `inspect_component` are captured via Chromium DevTools Protocol and are therefore Chromium-only.
+- Matched rules and forced interaction states use Chromium DevTools Protocol and are therefore Chromium-only. Elements in out-of-process frames can still return evaluate-side inspection data, but CDP-only enrichment may be omitted with a warning.
+- `compare_replica` freezes declarative and WAAPI motion and stubs `requestAnimationFrame` after settling, but the rAF freeze is best-effort; canvas, video, WebGL, timers, and external data can remain nondeterministic. Run `selfCheck` first to measure that page's noise floor.
 
 ## License
 

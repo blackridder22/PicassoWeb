@@ -60,6 +60,7 @@ export async function loadRemotePage(
     viewport: { width: number; height: number };
     userAgent?: string | undefined;
     allowPrivateNetwork: boolean;
+    networkIdleBonusMs?: number | undefined;
   },
 ): Promise<LoadedPage> {
   const requested = await assertUrlAllowed(input.url, input.allowPrivateNetwork);
@@ -118,8 +119,9 @@ export async function loadRemotePage(
     const finalUrl = page.url();
     await assertUrlAllowed(finalUrl, input.allowPrivateNetwork);
 
-    if (input.waitUntil !== "networkidle") {
-      await page.waitForLoadState("networkidle", { timeout: Math.min(3_000, input.timeoutMs) }).catch(() => {
+    const networkIdleBonusMs = input.networkIdleBonusMs ?? 3_000;
+    if (input.waitUntil !== "networkidle" && networkIdleBonusMs > 0) {
+      await page.waitForLoadState("networkidle", { timeout: Math.min(networkIdleBonusMs, input.timeoutMs) }).catch(() => {
         warnings.push("The page still had active network requests when extraction began.");
       });
     }

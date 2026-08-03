@@ -40,6 +40,31 @@ try {
   check("extract_layout reuses the cached session", cacheHit, `${warmMs}ms warm vs ${coldMs}ms cold`);
   check("warm call is at least 2x faster", warmMs * 2 < coldMs, `${coldMs}ms → ${warmMs}ms`);
 
+  // v0.10 inspect_component anchor
+  const inspectStarted = Date.now();
+  const inspection = parse(await client.callTool({
+    name: "inspect_component",
+    arguments: { url, selector: "a", maxMatches: 2, includeStates: false },
+  }));
+  check(
+    "inspect_component returns matched cascade rules",
+    inspection.elements.length > 0 && inspection.elements[0].matchedRules.length > 0,
+    `${Date.now() - inspectStarted}ms`,
+  );
+
+  // v0.10 extract_animations anchor
+  const animations = parse(await client.callTool({
+    name: "extract_animations",
+    arguments: { url, maxElements: 1_500, includeScrollEffects: false, includeGeneratedCss: false },
+  }));
+  check(
+    "extract_animations joins CSS and live motion inventories",
+    Array.isArray(animations.waapiAnimations) && animations.keyframes.every((frame) => Array.isArray(frame.usedBy)),
+    `${animations.keyframes.length} keyframes, ${animations.waapiAnimations.length} live animations`,
+  );
+
+  // v0.10 extract_layout anchor — the session-reuse and warm-speed checks above stay authoritative.
+
   const interactions = parse(
     await client.callTool({
       name: "capture_interactions",
@@ -74,6 +99,17 @@ try {
     "crawl_site merges a site-wide design system",
     crawl.pagesCrawled >= 1 && crawl.designSystem.sharedColors.length > 0,
     `${crawl.pagesCrawled} pages, ${crawl.designSystem.sharedColors.length} shared colors, ${crawl.skipped.length} skipped links`,
+  );
+
+  // v0.10 compare_replica anchor
+  const selfCheck = parse(await client.callTool({
+    name: "compare_replica",
+    arguments: { originalUrl: url, selfCheck: true, fullPage: false, autoScroll: false },
+  }));
+  check(
+    "compare_replica self-check measures the live noise floor",
+    Boolean(selfCheck.determinismCheck) && selfCheck.matchPercent > 90,
+    `${selfCheck.matchPercent}% match, ${selfCheck.aaPixels} AA pixels`,
   );
 } finally {
   await client.close();
