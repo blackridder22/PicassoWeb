@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Connect PicassoWeb to an MCP client with `npx`, then make a first evidence capture." />
+    <meta name="theme-color" content="#11110f" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#eeece5" media="(prefers-color-scheme: light)" />
+    <title>Quick start | PicassoWeb Docs</title>
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="canonical" href="https://blackridder22.github.io/PicassoWeb/guide/quickstart.html" />
+    <link rel="alternate" type="text/markdown" href="quickstart.md" title="Markdown version" />
+    <link rel="describedby" href="../llms.txt" type="text/plain" />
+    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="../docs.css" />
+    <script src="../docs.js" defer></script>
+  </head>
+  <body class="docs-page">
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="docs-header">
+      <a class="wordmark" href="../" aria-label="PicassoWeb home"><span>Picasso</span><strong>Web</strong></a>
+      <span class="docs-header-label">Documentation</span>
+      <nav aria-label="Site">
+        <a href="../">Landing</a>
+        <a href="https://github.com/blackridder22/PicassoWeb" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+      <button class="docs-menu-toggle" type="button" aria-expanded="false" aria-controls="docs-sidebar" data-docs-menu>Menu</button>
+    </header>
+
+    <div class="docs-layout">
+      <aside class="docs-sidebar" id="docs-sidebar">
+        <p>Manual / v0.10.0</p>
+        <nav aria-label="Documentation"><a href="index.html"><span>01</span>Introduction</a>
+<a href="quickstart.html" aria-current="page"><span>02</span>Quick start</a>
+<a href="tools.html"><span>03</span>Tool reference</a>
+<a href="workflows.html"><span>04</span>Workflows</a>
+<a href="security.html"><span>05</span>Security & limits</a></nav>
+        <div class="docs-sidebar-agent">
+          <span>For agents</span>
+          <a href="../llms.txt">llms.txt <span aria-hidden="true">↗</span></a>
+          <a href="quickstart.md">Raw Markdown <span aria-hidden="true">↗</span></a>
+        </div>
+      </aside>
+
+      <main class="docs-main" id="main">
+        <header class="docs-intro">
+          <p class="eyebrow">Documentation / 02</p>
+          <h1>Quick start</h1>
+          <p>Connect PicassoWeb to an MCP client with `npx`, then make a first evidence capture.</p>
+          <div class="docs-actions" aria-label="Document formats">
+            <a href="quickstart.md">View Markdown</a>
+            <a href="https://github.com/blackridder22/PicassoWeb/blob/main/docs/guide/quickstart.md" target="_blank" rel="noreferrer">View on GitHub <span aria-hidden="true">↗</span></a>
+          </div>
+        </header>
+
+        <article class="docs-prose"><h2 id="requirements">Requirements</h2>
+<ul>
+<li>Node.js 20 or newer.</li>
+<li>An MCP client that can launch a local stdio server.</li>
+<li>Permission to inspect and reuse the target website and its assets.</li>
+</ul>
+<p>The first run downloads Chromium, approximately 130 MB. The browser is cached for later runs.</p>
+<h2 id="add-picassoweb-to-your-client">Add PicassoWeb to your client</h2>
+<p>Add this server configuration to your MCP client:</p>
+<div class="docs-code"><div class="docs-code-bar"><span>json</span><button type="button" data-copy-code>Copy</button></div><pre><code>{
+  &quot;mcpServers&quot;: {
+    &quot;picassoweb&quot;: {
+      &quot;command&quot;: &quot;npx&quot;,
+      &quot;args&quot;: [&quot;-y&quot;, &quot;picassoweb&quot;]
+    }
+  }
+}</code></pre></div>
+<p>Restart or reload the client after saving its configuration. The client should expose the PicassoWeb tools after the server starts.</p>
+<h2 id="use-an-existing-chromium-installation">Use an existing Chromium installation</h2>
+<p>Set <code>CHROME_EXECUTABLE_PATH</code> when Chromium or Chrome is already available locally:</p>
+<div class="docs-code"><div class="docs-code-bar"><span>json</span><button type="button" data-copy-code>Copy</button></div><pre><code>{
+  &quot;mcpServers&quot;: {
+    &quot;picassoweb&quot;: {
+      &quot;command&quot;: &quot;npx&quot;,
+      &quot;args&quot;: [&quot;-y&quot;, &quot;picassoweb&quot;],
+      &quot;env&quot;: {
+        &quot;CHROME_EXECUTABLE_PATH&quot;: &quot;/absolute/path/to/chromium&quot;
+      }
+    }
+  }
+}</code></pre></div>
+<h2 id="make-the-first-capture">Make the first capture</h2>
+<p>Ask the client to call <code>analyze_site</code> with a public URL:</p>
+<div class="docs-code"><div class="docs-code-bar"><span>json</span><button type="button" data-copy-code>Copy</button></div><pre><code>{
+  &quot;url&quot;: &quot;https://example.com&quot;,
+  &quot;viewportWidth&quot;: 1440,
+  &quot;viewportHeight&quot;: 900,
+  &quot;maxElements&quot;: 2500,
+  &quot;autoScroll&quot;: true
+}</code></pre></div>
+<p>For a complete local bundle, use <code>create_replication_kit</code>:</p>
+<div class="docs-code"><div class="docs-code-bar"><span>json</span><button type="button" data-copy-code>Copy</button></div><pre><code>{
+  &quot;url&quot;: &quot;https://example.com&quot;,
+  &quot;outputDir&quot;: &quot;/absolute/path/to/example-replication-kit&quot;,
+  &quot;includeMobile&quot;: true
+}</code></pre></div>
+<p>The output directory contains desktop and mobile screenshots, original assets, design and layout JSON, an animation inventory, and a <code>REPLICATE.md</code> guide.</p>
+<h2 id="install-from-source">Install from source</h2>
+<p>Use the repository when contributing or testing unreleased changes:</p>
+<div class="docs-code"><div class="docs-code-bar"><span>bash</span><button type="button" data-copy-code>Copy</button></div><pre><code>git clone https://github.com/blackridder22/PicassoWeb.git
+cd PicassoWeb
+npm install
+npm run build</code></pre></div>
+<p>Then point the MCP client at the built entry point:</p>
+<div class="docs-code"><div class="docs-code-bar"><span>json</span><button type="button" data-copy-code>Copy</button></div><pre><code>{
+  &quot;mcpServers&quot;: {
+    &quot;picassoweb&quot;: {
+      &quot;command&quot;: &quot;node&quot;,
+      &quot;args&quot;: [&quot;/absolute/path/to/PicassoWeb/dist/index.js&quot;]
+    }
+  }
+}</code></pre></div>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="tools.html">Review every MCP tool</a></li>
+<li><a href="workflows.html">Run the complete replication loop</a></li>
+<li><a href="security.html">Understand local-network access</a></li>
+</ul></article>
+
+        <nav class="docs-pagination" aria-label="Documentation pages">
+          <a href="index.html"><span>Previous</span><strong>← Introduction</strong></a>
+          <a href="tools.html"><span>Next</span><strong>Tool reference →</strong></a>
+        </nav>
+      </main>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <p>On this page</p>
+        <nav><a href="#requirements" data-toc-link>Requirements</a>
+<a href="#add-picassoweb-to-your-client" data-toc-link>Add PicassoWeb to your client</a>
+<a href="#use-an-existing-chromium-installation" data-toc-link>Use an existing Chromium installation</a>
+<a href="#make-the-first-capture" data-toc-link>Make the first capture</a>
+<a href="#install-from-source" data-toc-link>Install from source</a>
+<a href="#next" data-toc-link>Next</a></nav>
+      </aside>
+    </div>
+  </body>
+</html>

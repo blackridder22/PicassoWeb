@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="PicassoWeb opens untrusted pages in Chromium. Its defaults reduce network risk, but the caller still controls what is inspected, written, and reused." />
+    <meta name="theme-color" content="#11110f" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#eeece5" media="(prefers-color-scheme: light)" />
+    <title>Security and limitations | PicassoWeb Docs</title>
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="canonical" href="https://blackridder22.github.io/PicassoWeb/guide/security.html" />
+    <link rel="alternate" type="text/markdown" href="security.md" title="Markdown version" />
+    <link rel="describedby" href="../llms.txt" type="text/plain" />
+    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="../docs.css" />
+    <script src="../docs.js" defer></script>
+  </head>
+  <body class="docs-page">
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="docs-header">
+      <a class="wordmark" href="../" aria-label="PicassoWeb home"><span>Picasso</span><strong>Web</strong></a>
+      <span class="docs-header-label">Documentation</span>
+      <nav aria-label="Site">
+        <a href="../">Landing</a>
+        <a href="https://github.com/blackridder22/PicassoWeb" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+      <button class="docs-menu-toggle" type="button" aria-expanded="false" aria-controls="docs-sidebar" data-docs-menu>Menu</button>
+    </header>
+
+    <div class="docs-layout">
+      <aside class="docs-sidebar" id="docs-sidebar">
+        <p>Manual / v0.10.0</p>
+        <nav aria-label="Documentation"><a href="index.html"><span>01</span>Introduction</a>
+<a href="quickstart.html"><span>02</span>Quick start</a>
+<a href="tools.html"><span>03</span>Tool reference</a>
+<a href="workflows.html"><span>04</span>Workflows</a>
+<a href="security.html" aria-current="page"><span>05</span>Security & limits</a></nav>
+        <div class="docs-sidebar-agent">
+          <span>For agents</span>
+          <a href="../llms.txt">llms.txt <span aria-hidden="true">↗</span></a>
+          <a href="security.md">Raw Markdown <span aria-hidden="true">↗</span></a>
+        </div>
+      </aside>
+
+      <main class="docs-main" id="main">
+        <header class="docs-intro">
+          <p class="eyebrow">Documentation / 05</p>
+          <h1>Security and limitations</h1>
+          <p>PicassoWeb opens untrusted pages in Chromium. Its defaults reduce network risk, but the caller still controls what is inspected, written, and reused.</p>
+          <div class="docs-actions" aria-label="Document formats">
+            <a href="security.md">View Markdown</a>
+            <a href="https://github.com/blackridder22/PicassoWeb/blob/main/docs/guide/security.md" target="_blank" rel="noreferrer">View on GitHub <span aria-hidden="true">↗</span></a>
+          </div>
+        </header>
+
+        <article class="docs-prose"><h2 id="network-safeguards">Network safeguards</h2>
+<ul>
+<li>Only HTTP and HTTPS target URLs are accepted.</li>
+<li>URLs containing embedded credentials are rejected.</li>
+<li>Localhost, private, link-local, and reserved network ranges are blocked by default.</li>
+<li>Redirects and browser subresource requests are checked by the same network guard.</li>
+<li><code>analyze_html</code> blocks external network requests.</li>
+<li>Navigation time, input sizes, DOM sampling, selector matches, CSS collection, and returned HTML are bounded.</li>
+</ul>
+<h2 id="inspect-a-trusted-local-site">Inspect a trusted local site</h2>
+<p>Pass <code>allowPrivateNetwork: true</code> only when the target is a trusted local development service:</p>
+<div class="docs-code"><div class="docs-code-bar"><span>json</span><button type="button" data-copy-code>Copy</button></div><pre><code>{
+  &quot;url&quot;: &quot;http://127.0.0.1:3000&quot;,
+  &quot;allowPrivateNetwork&quot;: true
+}</code></pre></div>
+<p>Keep this setting disabled when tool inputs can be influenced by untrusted users or content.</p>
+<p><code>compare_replica</code> treats the replica differently: <code>allowPrivateReplica</code> defaults to <code>true</code>, allowing the expected workflow of comparing a public original against localhost or a local file. The original URL remains guarded.</p>
+<h2 id="filesystem-writes">Filesystem writes</h2>
+<p>Several tools accept an absolute output path and write evidence there. Choose a dedicated directory, review generated files before executing or publishing them, and avoid sensitive locations.</p>
+<p>Downloaded assets are the files served by the target website. PicassoWeb does not determine whether you have permission to reuse them.</p>
+<h2 id="practical-limitations">Practical limitations</h2>
+<ul>
+<li>Authentication, cookie consent, CAPTCHAs, and anti-bot systems are not bypassed.</li>
+<li>User-specific content may require a separate authorized browser session before analysis.</li>
+<li>Component-family recognition is heuristic; use <code>inspect_component</code> for exact follow-up evidence.</li>
+<li><code>extract_animations</code> is a settled static census, not a recording of the complete JavaScript timeline.</li>
+<li><code>capture_motion</code> samples real wall-clock time, so very fast animation may produce few distinct frames.</li>
+<li><code>extract_layout</code> provides stacking evidence and DOM order, not the browser's complete global paint order.</li>
+<li><code>crawl_site</code> follows standard anchor links only and intentionally limits page count and depth.</li>
+<li>Pixel comparison can still contain noise from canvas, video, WebGL, timers, live data, and nondeterministic rendering.</li>
+</ul>
+<h2 id="responsible-use">Responsible use</h2>
+<p>Inspect websites and reuse assets only when you have authorization. Treat downloaded code, media, branding, and typography as potentially copyrighted or licensed material.</p>
+<p>PicassoWeb provides replication evidence. It is not a license or a mechanism for bypassing access controls.</p>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="index.html">Return to the documentation overview</a></li>
+<li><a href="workflows.html">Follow a measured replication workflow</a></li>
+</ul></article>
+
+        <nav class="docs-pagination" aria-label="Documentation pages">
+          <a href="workflows.html"><span>Previous</span><strong>← Workflows</strong></a>
+          <span></span>
+        </nav>
+      </main>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <p>On this page</p>
+        <nav><a href="#network-safeguards" data-toc-link>Network safeguards</a>
+<a href="#inspect-a-trusted-local-site" data-toc-link>Inspect a trusted local site</a>
+<a href="#filesystem-writes" data-toc-link>Filesystem writes</a>
+<a href="#practical-limitations" data-toc-link>Practical limitations</a>
+<a href="#responsible-use" data-toc-link>Responsible use</a>
+<a href="#next" data-toc-link>Next</a></nav>
+      </aside>
+    </div>
+  </body>
+</html>

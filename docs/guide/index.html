@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Learn how to capture a rendered interface, rebuild it from evidence, and verify the result instead of relying on visual guesswork." />
+    <meta name="theme-color" content="#11110f" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#eeece5" media="(prefers-color-scheme: light)" />
+    <title>Documentation | PicassoWeb Docs</title>
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="canonical" href="https://blackridder22.github.io/PicassoWeb/guide/index.html" />
+    <link rel="alternate" type="text/markdown" href="index.md" title="Markdown version" />
+    <link rel="describedby" href="../llms.txt" type="text/plain" />
+    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="../docs.css" />
+    <script src="../docs.js" defer></script>
+  </head>
+  <body class="docs-page">
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="docs-header">
+      <a class="wordmark" href="../" aria-label="PicassoWeb home"><span>Picasso</span><strong>Web</strong></a>
+      <span class="docs-header-label">Documentation</span>
+      <nav aria-label="Site">
+        <a href="../">Landing</a>
+        <a href="https://github.com/blackridder22/PicassoWeb" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+      <button class="docs-menu-toggle" type="button" aria-expanded="false" aria-controls="docs-sidebar" data-docs-menu>Menu</button>
+    </header>
+
+    <div class="docs-layout">
+      <aside class="docs-sidebar" id="docs-sidebar">
+        <p>Manual / v0.10.0</p>
+        <nav aria-label="Documentation"><a href="index.html" aria-current="page"><span>01</span>Introduction</a>
+<a href="quickstart.html"><span>02</span>Quick start</a>
+<a href="tools.html"><span>03</span>Tool reference</a>
+<a href="workflows.html"><span>04</span>Workflows</a>
+<a href="security.html"><span>05</span>Security & limits</a></nav>
+        <div class="docs-sidebar-agent">
+          <span>For agents</span>
+          <a href="../llms.txt">llms.txt <span aria-hidden="true">↗</span></a>
+          <a href="index.md">Raw Markdown <span aria-hidden="true">↗</span></a>
+        </div>
+      </aside>
+
+      <main class="docs-main" id="main">
+        <header class="docs-intro">
+          <p class="eyebrow">Documentation / 01</p>
+          <h1>Documentation</h1>
+          <p>Learn how to capture a rendered interface, rebuild it from evidence, and verify the result instead of relying on visual guesswork.</p>
+          <div class="docs-actions" aria-label="Document formats">
+            <a href="index.md">View Markdown</a>
+            <a href="https://github.com/blackridder22/PicassoWeb/blob/main/docs/guide/index.md" target="_blank" rel="noreferrer">View on GitHub <span aria-hidden="true">↗</span></a>
+          </div>
+        </header>
+
+        <article class="docs-prose"><p>PicassoWeb is an MCP server for AI clients that need to understand or reproduce web interfaces. It observes the page Chromium actually rendered, not only the source files that produced it.</p>
+<h2 id="what-picassoweb-returns">What PicassoWeb returns</h2>
+<ul>
+<li>Computed colors, typography, CSS variables, spacing, radii, and shadows.</li>
+<li>Layout trees with flex, grid, clipping, sticky layers, and stacking-context evidence.</li>
+<li>Responsive snapshots and structural changes across viewport widths.</li>
+<li>Original images, SVGs, fonts, video, backgrounds, and favicons.</li>
+<li>Static animation definitions and motion captured over time.</li>
+<li>Interaction states and content hidden behind menus, tabs, dialogs, and accordions.</li>
+<li>Section-level HTML, scoped CSS, assets, and screenshots.</li>
+<li>Pixel diffs that identify where a replica still diverges from the original.</li>
+</ul>
+<h2 id="pick-the-right-first-tool">Pick the right first tool</h2>
+<p>Use <code>create_replication_kit</code> when you want the complete evidence bundle in one call.</p>
+<p>Use <code>analyze_site</code> when you need a compact design-system overview before deciding what to inspect next.</p>
+<p>Use <code>inspect_component</code> when one component needs exact cascade, geometry, typography, pseudo-element, or interaction-state evidence.</p>
+<p>Use <code>compare_replica</code> after implementation to replace subjective review with a measured visual diff.</p>
+<h2 id="recommended-loop">Recommended loop</h2>
+<ol>
+<li>Capture the original page or component.</li>
+<li>Build from the extracted system and original assets.</li>
+<li>Compare the replica against the original at the same viewport.</li>
+<li>Correct the highest-impact regions first.</li>
+<li>Repeat until the remaining difference is understood and acceptable.</li>
+</ol>
+<h2 id="continue">Continue</h2>
+<ul>
+<li><a href="quickstart.html">Connect an MCP client</a></li>
+<li><a href="tools.html">Choose a tool</a></li>
+<li><a href="workflows.html">Follow a replication workflow</a></li>
+<li><a href="security.html">Review security defaults</a></li>
+</ul></article>
+
+        <nav class="docs-pagination" aria-label="Documentation pages">
+          <span></span>
+          <a href="quickstart.html"><span>Next</span><strong>Quick start →</strong></a>
+        </nav>
+      </main>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <p>On this page</p>
+        <nav><a href="#what-picassoweb-returns" data-toc-link>What PicassoWeb returns</a>
+<a href="#pick-the-right-first-tool" data-toc-link>Pick the right first tool</a>
+<a href="#recommended-loop" data-toc-link>Recommended loop</a>
+<a href="#continue" data-toc-link>Continue</a></nav>
+      </aside>
+    </div>
+  </body>
+</html>

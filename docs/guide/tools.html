@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Choose the smallest tool that answers the current question, or use the replication kit when you need the complete evidence set." />
+    <meta name="theme-color" content="#11110f" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#eeece5" media="(prefers-color-scheme: light)" />
+    <title>Tool reference | PicassoWeb Docs</title>
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="canonical" href="https://blackridder22.github.io/PicassoWeb/guide/tools.html" />
+    <link rel="alternate" type="text/markdown" href="tools.md" title="Markdown version" />
+    <link rel="describedby" href="../llms.txt" type="text/plain" />
+    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="../docs.css" />
+    <script src="../docs.js" defer></script>
+  </head>
+  <body class="docs-page">
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="docs-header">
+      <a class="wordmark" href="../" aria-label="PicassoWeb home"><span>Picasso</span><strong>Web</strong></a>
+      <span class="docs-header-label">Documentation</span>
+      <nav aria-label="Site">
+        <a href="../">Landing</a>
+        <a href="https://github.com/blackridder22/PicassoWeb" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+      <button class="docs-menu-toggle" type="button" aria-expanded="false" aria-controls="docs-sidebar" data-docs-menu>Menu</button>
+    </header>
+
+    <div class="docs-layout">
+      <aside class="docs-sidebar" id="docs-sidebar">
+        <p>Manual / v0.10.0</p>
+        <nav aria-label="Documentation"><a href="index.html"><span>01</span>Introduction</a>
+<a href="quickstart.html"><span>02</span>Quick start</a>
+<a href="tools.html" aria-current="page"><span>03</span>Tool reference</a>
+<a href="workflows.html"><span>04</span>Workflows</a>
+<a href="security.html"><span>05</span>Security & limits</a></nav>
+        <div class="docs-sidebar-agent">
+          <span>For agents</span>
+          <a href="../llms.txt">llms.txt <span aria-hidden="true">↗</span></a>
+          <a href="tools.md">Raw Markdown <span aria-hidden="true">↗</span></a>
+        </div>
+      </aside>
+
+      <main class="docs-main" id="main">
+        <header class="docs-intro">
+          <p class="eyebrow">Documentation / 03</p>
+          <h1>Tool reference</h1>
+          <p>Choose the smallest tool that answers the current question, or use the replication kit when you need the complete evidence set.</p>
+          <div class="docs-actions" aria-label="Document formats">
+            <a href="tools.md">View Markdown</a>
+            <a href="https://github.com/blackridder22/PicassoWeb/blob/main/docs/guide/tools.md" target="_blank" rel="noreferrer">View on GitHub <span aria-hidden="true">↗</span></a>
+          </div>
+        </header>
+
+        <article class="docs-prose"><p>All tools return JSON text and MCP structured content. Tools that produce screenshots, frame strips, or visual diffs can also return MCP image content blocks.</p>
+<h2 id="understand-the-rendered-system">Understand the rendered system</h2>
+<h3 id="analyze-site"><code>analyze_site</code></h3>
+<p>Analyze a live HTTP or HTTPS page. Returns the computed color palette, typography, CSS variables, spacing, radii, shadows, and reusable component families.</p>
+<h3 id="analyze-html"><code>analyze_html</code></h3>
+<p>Render supplied HTML and optional CSS without external network access. Useful for generated markup, offline experiments, and deterministic tests.</p>
+<h3 id="inspect-component"><code>inspect_component</code></h3>
+<p>Inspect elements selected by CSS, accessible role and name, or visible text. Returns matched cascade rules, custom properties, box geometry, platform fonts, pseudo-elements, descendants, and hover, focus, or active changes.</p>
+<h3 id="extract-layout"><code>extract_layout</code></h3>
+<p>Return a breadth-first layout tree with section labels, flex and grid details, scroll containers, sticky or fixed positioning, clipping, stacking contexts, and hidden or collapsed elements.</p>
+<h3 id="extract-responsive"><code>extract_responsive</code></h3>
+<p>Compare layout at multiple viewport widths. Returns breakpoints, media-query summaries, and a layout tree per width, with optional screenshots written to disk.</p>
+<h2 id="capture-materials-and-visible-states">Capture materials and visible states</h2>
+<h3 id="capture-screenshot"><code>capture_screenshot</code></h3>
+<p>Capture the viewport, the full page, or one element. The image can be returned to the client and optionally saved through <code>outputPath</code>.</p>
+<h3 id="extract-assets"><code>extract_assets</code></h3>
+<p>Download images, background images, inline SVGs, fonts, videos, and favicons. Writes an <code>assets/</code> directory and a manifest describing where every file appeared.</p>
+<h3 id="clone-section"><code>clone_section</code></h3>
+<p>Produce a self-contained section with cleaned HTML, scoped CSS, dependent variables, keyframes and font faces, asset references, and a screenshot. With <code>outputDir</code>, URLs are rewritten to downloaded local assets.</p>
+<h3 id="capture-interactions"><code>capture_interactions</code></h3>
+<p>Operate likely menus, dropdowns, modals, tabs, and accordions, then capture what they reveal. Useful for interface states that never appear in a static page load.</p>
+<h2 id="understand-motion">Understand motion</h2>
+<h3 id="extract-animations"><code>extract_animations</code></h3>
+<p>Create a static motion census: keyframes, animation users, numeric timings, transitions, Web Animations API entries, scroll timelines, detected libraries, and generated CSS.</p>
+<h3 id="capture-motion"><code>capture_motion</code></h3>
+<p>Record motion over real time after load, scroll, hover, or click. Returns sampled frames plus numeric transform, opacity, filter, and clip-path curves for tracked elements.</p>
+<p>Use <code>extract_animations</code> to understand definitions. Use <code>capture_motion</code> to see the actual timeline.</p>
+<h2 id="build-and-verify-replicas">Build and verify replicas</h2>
+<h3 id="create-replication-kit"><code>create_replication_kit</code></h3>
+<p>Capture the complete desktop and mobile evidence bundle in one load: screenshots, assets, design tokens, layout trees, animation inventory, and a <code>REPLICATE.md</code> implementation guide.</p>
+<h3 id="compare-replica"><code>compare_replica</code></h3>
+<p>Capture the original and replica deterministically, calculate an anti-aliasing-tolerant YIQ diff, and identify the worst regions with relevant style deltas. Use <code>selfCheck</code> first when the original page contains unstable visual content.</p>
+<h3 id="crawl-site"><code>crawl_site</code></h3>
+<p>Crawl a small same-origin page set and merge it into a site-wide design system. With <code>outputDir</code>, writes page-level evidence, screenshots, <code>site.json</code>, and a <code>SITE.md</code> guide.</p>
+<h2 id="tools-that-write-files">Tools that write files</h2>
+<p>The following tools can write to paths supplied by the caller:</p>
+<ul>
+<li><code>capture_screenshot</code> with <code>outputPath</code>.</li>
+<li><code>extract_assets</code> and <code>create_replication_kit</code>.</li>
+<li><code>clone_section</code>, <code>extract_responsive</code>, <code>capture_interactions</code>, <code>capture_motion</code>, and <code>crawl_site</code> with <code>outputDir</code>.</li>
+</ul>
+<p>Use absolute paths. Keep generated evidence outside application source directories unless you intentionally want it versioned.</p>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="workflows.html">Follow complete workflows</a></li>
+<li><a href="security.html">Review security and limitations</a></li>
+</ul></article>
+
+        <nav class="docs-pagination" aria-label="Documentation pages">
+          <a href="quickstart.html"><span>Previous</span><strong>← Quick start</strong></a>
+          <a href="workflows.html"><span>Next</span><strong>Workflows →</strong></a>
+        </nav>
+      </main>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <p>On this page</p>
+        <nav><a href="#understand-the-rendered-system" data-toc-link>Understand the rendered system</a>
+<a href="#capture-materials-and-visible-states" data-toc-link>Capture materials and visible states</a>
+<a href="#understand-motion" data-toc-link>Understand motion</a>
+<a href="#build-and-verify-replicas" data-toc-link>Build and verify replicas</a>
+<a href="#tools-that-write-files" data-toc-link>Tools that write files</a>
+<a href="#next" data-toc-link>Next</a></nav>
+      </aside>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Capture broadly, inspect precisely, and verify with a diff. PicassoWeb works best as an evidence loop rather than a one-shot style generator." />
+    <meta name="theme-color" content="#11110f" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#eeece5" media="(prefers-color-scheme: light)" />
+    <title>Replication workflows | PicassoWeb Docs</title>
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="canonical" href="https://blackridder22.github.io/PicassoWeb/guide/workflows.html" />
+    <link rel="alternate" type="text/markdown" href="workflows.md" title="Markdown version" />
+    <link rel="describedby" href="../llms.txt" type="text/plain" />
+    <link rel="stylesheet" href="../styles.css" />
+    <link rel="stylesheet" href="../docs.css" />
+    <script src="../docs.js" defer></script>
+  </head>
+  <body class="docs-page">
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="docs-header">
+      <a class="wordmark" href="../" aria-label="PicassoWeb home"><span>Picasso</span><strong>Web</strong></a>
+      <span class="docs-header-label">Documentation</span>
+      <nav aria-label="Site">
+        <a href="../">Landing</a>
+        <a href="https://github.com/blackridder22/PicassoWeb" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+      <button class="docs-menu-toggle" type="button" aria-expanded="false" aria-controls="docs-sidebar" data-docs-menu>Menu</button>
+    </header>
+
+    <div class="docs-layout">
+      <aside class="docs-sidebar" id="docs-sidebar">
+        <p>Manual / v0.10.0</p>
+        <nav aria-label="Documentation"><a href="index.html"><span>01</span>Introduction</a>
+<a href="quickstart.html"><span>02</span>Quick start</a>
+<a href="tools.html"><span>03</span>Tool reference</a>
+<a href="workflows.html" aria-current="page"><span>04</span>Workflows</a>
+<a href="security.html"><span>05</span>Security & limits</a></nav>
+        <div class="docs-sidebar-agent">
+          <span>For agents</span>
+          <a href="../llms.txt">llms.txt <span aria-hidden="true">↗</span></a>
+          <a href="workflows.md">Raw Markdown <span aria-hidden="true">↗</span></a>
+        </div>
+      </aside>
+
+      <main class="docs-main" id="main">
+        <header class="docs-intro">
+          <p class="eyebrow">Documentation / 04</p>
+          <h1>Replication workflows</h1>
+          <p>Capture broadly, inspect precisely, and verify with a diff. PicassoWeb works best as an evidence loop rather than a one-shot style generator.</p>
+          <div class="docs-actions" aria-label="Document formats">
+            <a href="workflows.md">View Markdown</a>
+            <a href="https://github.com/blackridder22/PicassoWeb/blob/main/docs/guide/workflows.md" target="_blank" rel="noreferrer">View on GitHub <span aria-hidden="true">↗</span></a>
+          </div>
+        </header>
+
+        <article class="docs-prose"><h2 id="replicate-a-complete-page">Replicate a complete page</h2>
+<ol>
+<li>Run <code>create_replication_kit</code> with desktop and mobile capture enabled.</li>
+<li>Read <code>REPLICATE.md</code>, then inspect <code>design.json</code>, <code>layout.json</code>, and <code>animations.json</code>.</li>
+<li>Build the page with the downloaded assets and measured tokens.</li>
+<li>Serve the replica locally.</li>
+<li>Run <code>compare_replica</code> at the same viewport used for implementation.</li>
+<li>Correct the worst regions, then compare again.</li>
+</ol>
+<p>Example kit request:</p>
+<div class="docs-code"><div class="docs-code-bar"><span>json</span><button type="button" data-copy-code>Copy</button></div><pre><code>{
+  &quot;url&quot;: &quot;https://example.com/pricing&quot;,
+  &quot;outputDir&quot;: &quot;/absolute/path/to/evidence/pricing&quot;,
+  &quot;includeMobile&quot;: true,
+  &quot;viewportWidth&quot;: 1440,
+  &quot;viewportHeight&quot;: 900
+}</code></pre></div>
+<h2 id="rebuild-one-component">Rebuild one component</h2>
+<p>Start with <code>inspect_component</code> when the target selector is known:</p>
+<div class="docs-code"><div class="docs-code-bar"><span>json</span><button type="button" data-copy-code>Copy</button></div><pre><code>{
+  &quot;url&quot;: &quot;https://example.com&quot;,
+  &quot;selector&quot;: &quot;.pricing-card&quot;,
+  &quot;maxMatches&quot;: 5
+}</code></pre></div>
+<p>Use <code>clone_section</code> when you also need self-contained HTML, scoped CSS, dependent assets, and a reference screenshot. Build the component from that evidence, then use element-mode screenshots or a page-level replica comparison to verify it.</p>
+<h2 id="recover-responsive-behavior">Recover responsive behavior</h2>
+<ol>
+<li>Run <code>extract_responsive</code> at representative phone, tablet, and desktop widths.</li>
+<li>Compare container modes, ordering, clipping, and sticky or fixed behavior in each layout tree.</li>
+<li>Treat reported media queries as evidence, not a requirement to copy every original breakpoint.</li>
+<li>Verify the replica at the same widths.</li>
+</ol>
+<div class="docs-code"><div class="docs-code-bar"><span>json</span><button type="button" data-copy-code>Copy</button></div><pre><code>{
+  &quot;url&quot;: &quot;https://example.com&quot;,
+  &quot;widths&quot;: [390, 768, 1280],
+  &quot;outputDir&quot;: &quot;/absolute/path/to/evidence/responsive&quot;
+}</code></pre></div>
+<h2 id="recover-interaction-and-motion">Recover interaction and motion</h2>
+<p>Use <code>capture_interactions</code> first when menus, tabs, dialogs, or accordions hide important states.</p>
+<p>Use <code>extract_animations</code> for the static motion system, then <code>capture_motion</code> for entry animation or a specific scroll, hover, or click timeline.</p>
+<div class="docs-code"><div class="docs-code-bar"><span>json</span><button type="button" data-copy-code>Copy</button></div><pre><code>{
+  &quot;url&quot;: &quot;https://example.com&quot;,
+  &quot;trigger&quot;: &quot;hover&quot;,
+  &quot;selector&quot;: &quot;.product-card&quot;,
+  &quot;samples&quot;: 8,
+  &quot;intervalMs&quot;: 200,
+  &quot;trackSelectors&quot;: [&quot;.product-card&quot;, &quot;.product-card img&quot;]
+}</code></pre></div>
+<h2 id="understand-a-multi-page-product">Understand a multi-page product</h2>
+<p>Use <code>crawl_site</code> for a bounded same-origin sample. Start with a small page limit, then inspect <code>SITE.md</code> to decide which pages deserve their own replication kit.</p>
+<div class="docs-code"><div class="docs-code-bar"><span>json</span><button type="button" data-copy-code>Copy</button></div><pre><code>{
+  &quot;url&quot;: &quot;https://example.com&quot;,
+  &quot;maxPages&quot;: 5,
+  &quot;maxDepth&quot;: 2,
+  &quot;outputDir&quot;: &quot;/absolute/path/to/evidence/site&quot;
+}</code></pre></div>
+<h2 id="compare-against-localhost">Compare against localhost</h2>
+<p>The original URL remains protected by the default network guard. The replica side of <code>compare_replica</code> allows localhost by default because local development is the intended comparison workflow.</p>
+<p>Before trusting a very small difference, run <code>selfCheck</code> to measure animation, canvas, video, timers, or live-data noise already present in the original.</p>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="tools.html">Review the complete tool reference</a></li>
+<li><a href="security.html">Understand safeguards and limitations</a></li>
+</ul></article>
+
+        <nav class="docs-pagination" aria-label="Documentation pages">
+          <a href="tools.html"><span>Previous</span><strong>← Tool reference</strong></a>
+          <a href="security.html"><span>Next</span><strong>Security & limits →</strong></a>
+        </nav>
+      </main>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <p>On this page</p>
+        <nav><a href="#replicate-a-complete-page" data-toc-link>Replicate a complete page</a>
+<a href="#rebuild-one-component" data-toc-link>Rebuild one component</a>
+<a href="#recover-responsive-behavior" data-toc-link>Recover responsive behavior</a>
+<a href="#recover-interaction-and-motion" data-toc-link>Recover interaction and motion</a>
+<a href="#understand-a-multi-page-product" data-toc-link>Understand a multi-page product</a>
+<a href="#compare-against-localhost" data-toc-link>Compare against localhost</a>
+<a href="#next" data-toc-link>Next</a></nav>
+      </aside>
+    </div>
+  </body>
+</html>

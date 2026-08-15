@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="PicassoWeb captures the design system, assets, layout, motion, and visual proof behind any rendered website."
+    />
+    <meta name="theme-color" content="#11110f" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#eeece5" media="(prefers-color-scheme: light)" />
+    <meta property="og:title" content="PicassoWeb | Take the web apart" />
+    <meta
+      property="og:description"
+      content="Capture the whole visual system. Rebuild it with evidence."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://blackridder22.github.io/PicassoWeb/" />
+    <title>PicassoWeb | Take the web apart</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="canonical" href="https://blackridder22.github.io/PicassoWeb/" />
+    <link rel="alternate" type="text/markdown" href="index.md" title="Markdown version" />
+    <link rel="describedby" href="llms.txt" type="text/plain" />
+    <link
+      rel="preload"
+      href="assets/picassoweb-layers.webp"
+      as="image"
+      type="image/webp"
+    />
+    <link rel="stylesheet" href="styles.css" />
+    <script src="script.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header" data-header>
+      <a class="wordmark" href="#top" aria-label="PicassoWeb home">
+        <span>Picasso</span><strong>Web</strong>
+      </a>
+
+      <button
+        class="menu-toggle"
+        type="button"
+        aria-expanded="false"
+        aria-controls="site-navigation"
+        aria-label="Open navigation"
+        data-menu-toggle
+      >
+        <span></span>
+        <span></span>
+      </button>
+
+      <nav class="site-nav" id="site-navigation" aria-label="Primary" data-menu>
+        <a href="#inside">Inside</a>
+        <a href="#proof">Proof</a>
+        <a href="#install">Install</a>
+        <a href="guide/">Docs</a>
+        <a
+          class="nav-github"
+          href="https://github.com/blackridder22/PicassoWeb"
+          target="_blank"
+          rel="noreferrer"
+        >
+          GitHub <span aria-hidden="true">↗</span>
+        </a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero shell" id="top" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow reveal" style="--reveal-order: 0">Website replication, with evidence.</p>
+          <h1 id="hero-title" class="reveal" style="--reveal-order: 1">
+            Take the web apart.<br />
+            <span>Put it back exactly.</span>
+          </h1>
+          <p class="hero-intro reveal" style="--reveal-order: 2">
+            PicassoWeb captures the system beneath the surface, then verifies the replica pixel by pixel.
+          </p>
+          <div class="hero-actions reveal" style="--reveal-order: 3">
+            <a class="button button-primary" href="#install">
+              <span>Install</span>
+              <span class="button-icon" aria-hidden="true">↓</span>
+            </a>
+            <a class="button button-secondary" href="guide/">
+              <span>Read the docs</span>
+              <span class="button-icon" aria-hidden="true">→</span>
+            </a>
+          </div>
+        </div>
+
+        <figure class="hero-visual reveal" style="--reveal-order: 2">
+          <div class="hero-frame" data-tilt>
+            <img
+              src="assets/picassoweb-layers.webp"
+              width="1536"
+              height="1024"
+              alt="Transparent glass layers separating typography, color, imagery, layout, and motion from a rendered page"
+              fetchpriority="high"
+            />
+            <span class="frame-corner frame-corner-a" aria-hidden="true"></span>
+            <span class="frame-corner frame-corner-b" aria-hidden="true"></span>
+          </div>
+          <figcaption>A rendered page, separated into its working visual system.</figcaption>
+        </figure>
+      </section>
+
+      <section class="thesis shell section-pad" aria-labelledby="thesis-title" data-reveal-group>
+        <h2 id="thesis-title" data-reveal>
+          A screenshot records the surface. PicassoWeb finds the decisions underneath it.
+        </h2>
+        <div class="thesis-notes" data-reveal>
+          <p>
+            Computed styles, real assets, responsive structure, interactions, and motion become evidence an AI client can use.
+          </p>
+          <a href="#inside">See what it captures <span aria-hidden="true">↓</span></a>
+        </div>
+      </section>
+
+      <section class="inspection section-pad" id="inside" aria-labelledby="inspection-title">
+        <div class="shell inspection-heading" data-reveal-group>
+          <p class="eyebrow" data-reveal>Inside the rendered page</p>
+          <h2 id="inspection-title" data-reveal>The browser is the source of truth.</h2>
+          <p data-reveal>
+            PicassoWeb reads what actually reached the screen, including the parts source inspection misses.
+          </p>
+        </div>
+
+        <div class="shell inspection-grid" data-inspector>
+          <div class="inspection-controls" role="tablist" aria-label="Website evidence layers" data-reveal>
+            <button
+              class="inspection-tab is-active"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              aria-controls="panel-system"
+              id="tab-system"
+              data-inspection-tab="system"
+            >
+              <span>Design system</span>
+              <small>Color, type, variables, spacing, radii, shadows</small>
+            </button>
+            <button
+              class="inspection-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-structure"
+              id="tab-structure"
+              tabindex="-1"
+              data-inspection-tab="structure"
+            >
+              <span>Structure</span>
+              <small>Layout trees, sections, stacking, responsive changes</small>
+            </button>
+            <button
+              class="inspection-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-behavior"
+              id="tab-behavior"
+              tabindex="-1"
+              data-inspection-tab="behavior"
+            >
+              <span>Behavior</span>
+              <small>Motion curves, interaction states, revealed content</small>
+            </button>
+            <button
+              class="inspection-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-material"
+              id="tab-material"
+              tabindex="-1"
+              data-inspection-tab="material"
+            >
+              <span>Material</span>
+              <small>Images, SVGs, fonts, video, reusable sections</small>
+            </button>
+          </div>
+
+          <div class="inspection-stage" data-reveal>
+            <div class="inspection-image" data-inspection-image="system">
+              <img
+                src="assets/picassoweb-layers.webp"
+                width="1536"
+                height="1024"
+                alt="A close view of physical interface layers"
+                loading="lazy"
+              />
+              <span class="inspection-lens" aria-hidden="true"></span>
+            </div>
+
+            <div
+              class="inspection-panel is-active"
+              id="panel-system"
+              role="tabpanel"
+              aria-labelledby="tab-system"
+              data-inspection-panel="system"
+            >
+              <strong>Computed, not guessed.</strong>
+              <span>Usage-ranked tokens from the rendered interface.</span>
+            </div>
+            <div
+              class="inspection-panel"
+              id="panel-structure"
+              role="tabpanel"
+              aria-labelledby="tab-structure"
+              data-inspection-panel="structure"
+              hidden
+            >
+              <strong>Every relationship mapped.</strong>
+              <span>Flex, grid, clipping, sticky layers, and viewport shifts.</span>
+            </div>
+            <div
+              class="inspection-panel"
+              id="panel-behavior"
+              role="tabpanel"
+              aria-labelledby="tab-behavior"
+              data-inspection-panel="behavior"
+              hidden
+            >
+              <strong>Movement becomes data.</strong>
+              <span>Keyframes, timings, easing, scroll reveals, and frame strips.</span>
+            </div>
+            <div
+              class="inspection-panel"
+              id="panel-material"
+              role="tabpanel"
+              aria-labelledby="tab-material"
+              data-inspection-panel="material"
+              hidden
+            >
+              <strong>The real material travels with it.</strong>
+              <span>Assets are downloaded, mapped, and ready to reuse responsibly.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="kit shell section-pad" aria-labelledby="kit-title">
+        <div class="kit-copy" data-reveal-group>
+          <h2 id="kit-title" data-reveal>One load. Complete evidence.</h2>
+          <p data-reveal>
+            The replication kit keeps the page, its materials, and the instructions together in one portable capture.
+          </p>
+          <a
+            class="text-link"
+            href="guide/quickstart.html"
+            data-reveal
+          >
+            Read the quick start <span aria-hidden="true">→</span>
+          </a>
+        </div>
+
+        <div class="kit-files" aria-label="Replication kit contents" data-reveal-group>
+          <div class="file-sheet file-sheet-back" aria-hidden="true"></div>
+          <div class="file-sheet file-sheet-mid" aria-hidden="true"></div>
+          <div class="file-sheet file-sheet-front" data-reveal>
+            <p>create_replication_kit</p>
+            <ul>
+              <li><code>design.json</code><span>tokens and components</span></li>
+              <li><code>layout.json</code><span>desktop and mobile trees</span></li>
+              <li><code>animations.json</code><span>motion inventory</span></li>
+              <li><code>assets/</code><span>original material and manifest</span></li>
+              <li><code>REPLICATE.md</code><span>one-shot build guidance</span></li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="proof section-pad" id="proof" aria-labelledby="proof-title">
+        <div class="shell proof-grid">
+          <figure class="proof-visual" data-reveal>
+            <img
+              src="assets/picassoweb-proof.webp"
+              width="1536"
+              height="1024"
+              alt="Two aligned print compositions inspected beneath optical glass to reveal a small cobalt difference"
+              loading="lazy"
+            />
+            <figcaption>Comparison is part of the workflow, not a final glance.</figcaption>
+          </figure>
+
+          <div class="proof-copy" data-reveal-group>
+            <h2 id="proof-title" data-reveal>Know where the replica is wrong.</h2>
+            <p data-reveal>
+              PicassoWeb attributes the worst visual differences to elements and their style deltas, so iteration has a target.
+            </p>
+            <div class="proof-methods" data-reveal>
+              <span>Noise-aware YIQ diff</span>
+              <span>Section-aligned scoring</span>
+              <span>Element attribution</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="tool-index shell section-pad" aria-labelledby="tools-title">
+        <div class="tool-index-heading" data-reveal-group>
+          <h2 id="tools-title" data-reveal>Use the whole instrument.</h2>
+          <p data-reveal>Start broad, inspect precisely, then close the visual gap.</p>
+        </div>
+
+        <div class="tool-rail" data-reveal-group>
+          <article data-reveal>
+            <code>analyze_site</code>
+            <p>Recover the rendered design system.</p>
+          </article>
+          <article data-reveal>
+            <code>inspect_component</code>
+            <p>X-ray one element and every interaction state.</p>
+          </article>
+          <article data-reveal>
+            <code>capture_motion</code>
+            <p>Record JS-driven movement over time.</p>
+          </article>
+          <article data-reveal>
+            <code>clone_section</code>
+            <p>Package a reusable section with its real assets.</p>
+          </article>
+          <article data-reveal>
+            <code>compare_replica</code>
+            <p>Measure the remaining visual difference.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="install section-pad" id="install" aria-labelledby="install-title">
+        <div class="shell install-grid">
+          <div class="install-copy" data-reveal-group>
+            <p class="eyebrow" data-reveal>Node.js 20 or newer</p>
+            <h2 id="install-title" data-reveal>Give your AI client better eyes.</h2>
+            <p data-reveal>No clone and no build. Add PicassoWeb to your MCP configuration and run it with npx.</p>
+          </div>
+
+          <div class="command-block" data-command data-reveal>
+            <div class="command-bar">
+              <span>MCP configuration</span>
+              <button type="button" data-copy-command aria-live="polite">Copy</button>
+            </div>
+            <pre><code data-command-text>{
+  "mcpServers": {
+    "picassoweb": {
+      "command": "npx",
+      "args": ["-y", "picassoweb"]
+    }
+  }
+}</code></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer shell">
+      <a class="wordmark" href="#top" aria-label="PicassoWeb home">
+        <span>Picasso</span><strong>Web</strong>
+      </a>
+      <p>Open source under the MIT License.</p>
+      <div>
+        <a href="guide/">Docs</a>
+        <a href="llms.txt">llms.txt</a>
+        <a href="https://www.npmjs.com/package/picassoweb" target="_blank" rel="noreferrer">npm</a>
+        <a href="https://github.com/blackridder22/PicassoWeb" target="_blank" rel="noreferrer">GitHub</a>
+      </div>
+    </footer>
+  </body>
+</html>

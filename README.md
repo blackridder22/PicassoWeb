@@ -4,6 +4,10 @@
 
 PicassoWeb opens a website in Chromium and turns its rendered interface into everything an AI client needs to replicate it faithfully. It extracts the actual computed colors, typography, CSS variables, layout primitives, and reusable component families instead of only searching the raw source for CSS strings. Beyond the design system, it can screenshot the page, download the real assets (images, inline SVG logos/icons, fonts, video), extract the motion design (`@keyframes`, transitions, animation libraries, scroll reveals), capture JS-driven motion over time as frame strips and numeric curves, map the layout tree, clone a section to self-contained HTML + CSS + assets, crawl same-origin pages into a site-wide design system, produce a complete one-shot replication kit, and **pixel-diff a replica against the original** so an agent can iterate until the copy matches.
 
+**Website:** [blackridder22.github.io/PicassoWeb](https://blackridder22.github.io/PicassoWeb/)
+
+**Documentation:** [Introduction](https://blackridder22.github.io/PicassoWeb/guide/) · [Quick start](https://blackridder22.github.io/PicassoWeb/guide/quickstart.html) · [Tool reference](https://blackridder22.github.io/PicassoWeb/guide/tools.html) · [Workflows](https://blackridder22.github.io/PicassoWeb/guide/workflows.html) · [Security](https://blackridder22.github.io/PicassoWeb/guide/security.html) · [llms.txt](https://blackridder22.github.io/PicassoWeb/llms.txt)
+
 ## What it extracts
 
 - Color palette normalized to hex, with usage counts for text, backgrounds, borders, decoration, SVG fills, and strokes.

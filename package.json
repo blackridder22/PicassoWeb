@@ -16,7 +16,7 @@
     "type": "git",
     "url": "git+https://github.com/blackridder22/PicassoWeb.git"
   },
-  "homepage": "https://github.com/blackridder22/PicassoWeb#readme",
+  "homepage": "https://blackridder22.github.io/PicassoWeb/",
   "bugs": {
     "url": "https://github.com/blackridder22/PicassoWeb/issues"
   },
@@ -29,6 +29,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "docs:build": "node scripts/build-docs.mjs",
+    "docs:check": "npm run docs:build && node scripts/check-docs.mjs",
     "postinstall": "playwright install chromium",
     "prepublishOnly": "npm run build"
   },
