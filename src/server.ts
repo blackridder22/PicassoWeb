@@ -1,6 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { readFileSync } from "node:fs";
 import * as z from "zod/v4";
 import { DesignAnalyzer } from "./analyzer.js";
+import { buildServerInstructions, isToolEnabled, isToolProfile, type ToolProfile } from "./tool-catalog.js";
+import { toolContract } from "./tool-contract.js";
 import { registerCompareReplica } from "./tools/compare-replica/register.js";
 import { registerExtractAnimations } from "./tools/extract-animations/register.js";
 import { registerExtractLayout } from "./tools/extract-layout/register.js";
@@ -20,28 +23,41 @@ const extractionFields = {
   includeHidden: z.boolean().default(false).describe("Include elements hidden by CSS or layout."),
 };
 
-export function createServer(analyzer = new DesignAnalyzer()): {
+const packageMetadata = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+  version: string;
+};
+export const PICASSOWEB_VERSION = packageMetadata.version;
+
+export interface CreateServerOptions {
+  toolProfile?: ToolProfile;
+}
+
+export function createServer(analyzer = new DesignAnalyzer(), options: CreateServerOptions = {}): {
   server: McpServer;
   close: () => Promise<void>;
 } {
-  const server = new McpServer({
-    name: "picassoweb-mcp",
-    version: "0.10.0",
-  });
+  const toolProfile = options.toolProfile ?? "full";
+  if (!isToolProfile(toolProfile)) {
+    throw new Error(`Invalid PicassoWeb tool profile '${String(toolProfile)}'. Use 'workflow' or 'full'.`);
+  }
+  const server = new McpServer(
+    {
+      name: "picassoweb-mcp",
+      version: PICASSOWEB_VERSION,
+    },
+    { instructions: buildServerInstructions(toolProfile) },
+  );
 
-  server.registerTool(
+  if (isToolEnabled("analyze_site", toolProfile)) server.registerTool(
     "analyze_site",
     {
-      title: "Analyze website design",
-      description:
-        "Open a website in Chromium and extract its computed color palette, typography, CSS variables, spacing/radius/shadow primitives, and reusable component families.",
+      ...toolContract("analyze_site"),
       inputSchema: {
         url: z.url().describe("Absolute http:// or https:// URL to analyze."),
         ...viewportFields,
         ...extractionFields,
         ...navigationFields,
       },
-      outputSchema: { result: z.unknown() },
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -64,19 +80,17 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           autoScroll: input.autoScroll,
           maxScrolls: input.maxScrolls,
         });
-        return textResult(result);
+        return textResult("analyze_site", result);
       } catch (error) {
         return errorResult(error);
       }
     },
   );
 
-  server.registerTool(
+  if (isToolEnabled("analyze_html", toolProfile)) server.registerTool(
     "analyze_html",
     {
-      title: "Analyze HTML and CSS",
-      description:
-        "Render supplied HTML and optional CSS in Chromium, then extract the same design system data as analyze_site. Useful for generated markup, offline pages, and tests.",
+      ...toolContract("analyze_html"),
       inputSchema: {
         html: z.string().min(1).max(5_000_000).describe("HTML document or fragment to render."),
         css: z.string().max(5_000_000).optional().describe("Optional CSS to inject into the document."),
@@ -85,7 +99,6 @@ export function createServer(analyzer = new DesignAnalyzer()): {
         ...viewportFields,
         ...extractionFields,
       },
-      outputSchema: { result: z.unknown() },
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -105,21 +118,19 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           maxComponentExamples: input.maxComponentExamples,
           includeHidden: input.includeHidden,
         });
-        return textResult(result);
+        return textResult("analyze_html", result);
       } catch (error) {
         return errorResult(error);
       }
     },
   );
 
-  registerInspectComponent(server, analyzer);
+  if (isToolEnabled("inspect_component", toolProfile)) registerInspectComponent(server, analyzer);
 
-  server.registerTool(
+  if (isToolEnabled("capture_screenshot", toolProfile)) server.registerTool(
     "capture_screenshot",
     {
-      title: "Capture website screenshot",
-      description:
-        "Open a website in Chromium and return a screenshot the agent can look at: the viewport, the full page, or a single element by selector. Optionally saves the image to disk.",
+      ...toolContract("capture_screenshot"),
       inputSchema: {
         url: z.url().describe("Absolute http:// or https:// URL to capture."),
         mode: z.enum(["viewport", "fullPage", "element"]).default("viewport").describe("What to capture."),
@@ -129,7 +140,6 @@ export function createServer(analyzer = new DesignAnalyzer()): {
         ...viewportFields,
         ...navigationFields,
       },
-      outputSchema: { result: z.unknown() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async (input) => {
@@ -149,19 +159,17 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           maxScrolls: input.maxScrolls,
         });
         const { data, ...meta } = result;
-        return imageResult(meta, [{ mimeType: result.mimeType, data }]);
+        return imageResult("capture_screenshot", meta, [{ mimeType: result.mimeType, data }]);
       } catch (error) {
         return errorResult(error);
       }
     },
   );
 
-  server.registerTool(
+  if (isToolEnabled("extract_assets", toolProfile)) server.registerTool(
     "extract_assets",
     {
-      title: "Extract website assets",
-      description:
-        "Download the real images, background images, inline SVG icons/logos, videos, favicons, and web fonts a website uses into a local folder, with a manifest.json mapping each file to where it appears. Lets a replica reuse the exact original assets instead of re-drawing them.",
+      ...toolContract("extract_assets"),
       inputSchema: {
         url: z.url().describe("Absolute http:// or https:// URL to extract assets from."),
         outputDir: z.string().min(1).max(1_000).describe("Absolute directory to write an 'assets/' folder and manifest.json into."),
@@ -175,7 +183,6 @@ export function createServer(analyzer = new DesignAnalyzer()): {
         ...viewportFields,
         ...navigationFields,
       },
-      outputSchema: { result: z.unknown() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
@@ -195,23 +202,21 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           autoScroll: input.autoScroll,
           maxScrolls: input.maxScrolls,
         });
-        return textResult(result);
+        return textResult("extract_assets", result);
       } catch (error) {
         return errorResult(error);
       }
     },
   );
 
-  registerExtractAnimations(server, analyzer);
+  if (isToolEnabled("extract_animations", toolProfile)) registerExtractAnimations(server, analyzer);
 
-  registerExtractLayout(server, analyzer);
+  if (isToolEnabled("extract_layout", toolProfile)) registerExtractLayout(server, analyzer);
 
-  server.registerTool(
+  if (isToolEnabled("clone_section", toolProfile)) server.registerTool(
     "clone_section",
     {
-      title: "Clone a website section",
-      description:
-        "Return a self-contained copy of one section: cleaned HTML (scripts/handlers stripped, inline SVG preserved), scoped CSS matching that subtree plus the @keyframes/@font-face it depends on, its assets, and a screenshot. With outputDir the assets are downloaded and URLs rewritten to relative paths, yielding a snippet that renders standalone.",
+      ...toolContract("clone_section"),
       inputSchema: {
         url: z.url().describe("Absolute http:// or https:// URL to clone from."),
         selector: z.string().min(1).max(1_000).describe("CSS selector for the section to clone."),
@@ -222,7 +227,6 @@ export function createServer(analyzer = new DesignAnalyzer()): {
         ...viewportFields,
         ...navigationFields,
       },
-      outputSchema: { result: z.unknown() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
@@ -244,21 +248,19 @@ export function createServer(analyzer = new DesignAnalyzer()): {
         });
         if (result.screenshot) {
           const { screenshot, ...rest } = result;
-          return imageResult(rest, [screenshot]);
+          return imageResult("clone_section", rest, [screenshot]);
         }
-        return textResult(result);
+        return textResult("clone_section", result);
       } catch (error) {
         return errorResult(error);
       }
     },
   );
 
-  server.registerTool(
+  if (isToolEnabled("capture_interactions", toolProfile)) server.registerTool(
     "capture_interactions",
     {
-      title: "Capture hidden interactive UI",
-      description:
-        "Find and operate interactive triggers (hamburger menus, dropdowns, modals, tabs, accordions), then capture what they reveal: the revealed elements' selectors, bounds, HTML samples, and screenshots taken while the UI is open. Surfaces the parts of a design that never appear in a static extraction.",
+      ...toolContract("capture_interactions"),
       inputSchema: {
         url: z.url().describe("Absolute http:// or https:// URL to explore."),
         maxTriggers: z.number().int().min(1).max(20).default(8).describe("Maximum interactive triggers to operate."),
@@ -268,7 +270,6 @@ export function createServer(analyzer = new DesignAnalyzer()): {
         ...viewportFields,
         ...navigationFields,
       },
-      outputSchema: { result: z.unknown() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
@@ -294,19 +295,19 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           ...result,
           interactions: result.interactions.map(({ screenshot, ...rest }) => ({ ...rest, hasInlineScreenshot: Boolean(screenshot) })),
         };
-        return inlineImages.length ? imageResult(sanitized, inlineImages) : textResult(sanitized);
+        return inlineImages.length
+          ? imageResult("capture_interactions", sanitized, inlineImages)
+          : textResult("capture_interactions", sanitized);
       } catch (error) {
         return errorResult(error);
       }
     },
   );
 
-  server.registerTool(
+  if (isToolEnabled("extract_responsive", toolProfile)) server.registerTool(
     "extract_responsive",
     {
-      title: "Extract responsive behavior",
-      description:
-        "Extract how a website adapts across screen sizes: its breakpoints derived from @media rules, a summary of each media query (condition, rule count, sample selectors), and a layout tree captured at each requested viewport width. With outputDir, also saves a screenshot per width.",
+      ...toolContract("extract_responsive"),
       inputSchema: {
         url: z.url().describe("Absolute http:// or https:// URL to analyze."),
         widths: z
@@ -322,7 +323,6 @@ export function createServer(analyzer = new DesignAnalyzer()): {
         ...viewportFields,
         ...navigationFields,
       },
-      outputSchema: { result: z.unknown() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async (input) => {
@@ -342,21 +342,19 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           autoScroll: input.autoScroll,
           maxScrolls: input.maxScrolls,
         });
-        return textResult(result);
+        return textResult("extract_responsive", result);
       } catch (error) {
         return errorResult(error);
       }
     },
   );
 
-  registerCompareReplica(server, analyzer);
+  if (isToolEnabled("compare_replica", toolProfile)) registerCompareReplica(server, analyzer);
 
-  server.registerTool(
+  if (isToolEnabled("create_replication_kit", toolProfile)) server.registerTool(
     "create_replication_kit",
     {
-      title: "Create a full replication kit",
-      description:
-        "One-shot capture of everything needed to replicate a website, written to a local folder: desktop + mobile screenshots, downloaded assets with manifest, design.json (tokens/colors/typography), layout.json (desktop + mobile trees), animations.json, and a REPLICATE.md guide. Loads the page once, so it is much faster than calling the individual tools separately.",
+      ...toolContract("create_replication_kit"),
       inputSchema: {
         url: z.url().describe("Absolute http:// or https:// URL to build the kit for."),
         outputDir: z.string().min(1).max(1_000).describe("Absolute directory to write the kit into."),
@@ -371,7 +369,6 @@ export function createServer(analyzer = new DesignAnalyzer()): {
         ...viewportFields,
         ...navigationFields,
       },
-      outputSchema: { result: z.unknown() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
@@ -397,21 +394,19 @@ export function createServer(analyzer = new DesignAnalyzer()): {
         });
         if (result.screenshot) {
           const { screenshot, ...rest } = result;
-          return imageResult(rest, [screenshot]);
+          return imageResult("create_replication_kit", rest, [screenshot]);
         }
-        return textResult(result);
+        return textResult("create_replication_kit", result);
       } catch (error) {
         return errorResult(error);
       }
     },
   );
 
-  server.registerTool(
+  if (isToolEnabled("capture_motion", toolProfile)) server.registerTool(
     "capture_motion",
     {
-      title: "Capture motion over time",
-      description:
-        "Capture how a page actually moves: a frame-strip of screenshots sampled over time after load, scroll, hover, or click, the Web Animations API inventory (element.animate/CSS animation/transition keyframes, timing, easing, play state), and per-frame numeric transform/opacity curves for animated elements. Catches JS-driven motion (GSAP, Framer Motion) that extract_animations cannot see statically.",
+      ...toolContract("capture_motion"),
       inputSchema: {
         url: z.url().describe("Absolute http:// or https:// URL to capture motion from."),
         trigger: z
@@ -433,7 +428,6 @@ export function createServer(analyzer = new DesignAnalyzer()): {
         ...viewportFields,
         ...navCoreFields,
       },
-      outputSchema: { result: z.unknown() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
@@ -462,19 +456,19 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           ...result,
           frames: result.frames.map(({ screenshot, ...rest }) => ({ ...rest, hasInlineScreenshot: Boolean(screenshot) })),
         };
-        return inlineImages.length ? imageResult(sanitized, inlineImages) : textResult(sanitized);
+        return inlineImages.length
+          ? imageResult("capture_motion", sanitized, inlineImages)
+          : textResult("capture_motion", sanitized);
       } catch (error) {
         return errorResult(error);
       }
     },
   );
 
-  server.registerTool(
+  if (isToolEnabled("crawl_site", toolProfile)) server.registerTool(
     "crawl_site",
     {
-      title: "Crawl a site's design system",
-      description:
-        "Crawl same-origin pages breadth-first from a start URL and merge each page's design analysis into a site-wide design system: colors, fonts, and CSS variables shared across pages versus unique to one page, plus a page inventory with section outlines. With outputDir, writes per-page design/layout JSON and screenshots plus a SITE.md guide naming the pages worth replicating individually.",
+      ...toolContract("crawl_site"),
       inputSchema: {
         url: z.url().describe("Absolute http:// or https:// start URL; same-origin links are crawled from here."),
         maxPages: z.number().int().min(1).max(15).default(5).describe("Maximum pages to load, start page and failed loads included."),
@@ -502,7 +496,6 @@ export function createServer(analyzer = new DesignAnalyzer()): {
         ...viewportFields,
         ...navigationFields,
       },
-      outputSchema: { result: z.unknown() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
@@ -526,7 +519,7 @@ export function createServer(analyzer = new DesignAnalyzer()): {
           autoScroll: input.autoScroll,
           maxScrolls: input.maxScrolls,
         });
-        return textResult(result);
+        return textResult("crawl_site", result);
       } catch (error) {
         return errorResult(error);
       }

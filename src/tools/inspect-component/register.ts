@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
 import type { InspectRemoteOptions } from "./run.js";
 import type { ComponentInspection } from "./types.js";
+import { toolContract } from "../../tool-contract.js";
 import { errorResult, navCoreFields, textResult, viewportFields } from "../shared/server-utils.js";
 
 export function registerInspectComponent(
@@ -11,9 +12,7 @@ export function registerInspectComponent(
   server.registerTool(
     "inspect_component",
     {
-      title: "Inspect website component",
-      description:
-        "X-ray elements targeted by CSS, accessible role/name, or text, including open shadow DOM and optional iframe scope. Returns computed styles, matched cascade rules, CSS variables, box-model quads, platform fonts, and descendant-aware interaction states.",
+      ...toolContract("inspect_component"),
       inputSchema: {
         url: z.url().describe("Absolute http:// or https:// URL to inspect."),
         selector: z.string().min(1).max(1_000).optional().describe("Playwright CSS selector; pierces open shadow DOM."),
@@ -31,7 +30,6 @@ export function registerInspectComponent(
         autoScroll: z.boolean().default(false).describe("Scroll before targeting. Defaults off for fast component inspection; a zero-match retry still checks lazy content."),
         maxScrolls: z.number().int().min(1).max(50).default(20).describe("Maximum scroll steps when scrolling is needed."),
       },
-      outputSchema: { result: z.unknown() },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async (input) => {
@@ -56,7 +54,7 @@ export function registerInspectComponent(
           autoScroll: input.autoScroll,
           maxScrolls: input.maxScrolls,
         });
-        return textResult(result);
+        return textResult("inspect_component", result);
       } catch (error) {
         return errorResult(error);
       }

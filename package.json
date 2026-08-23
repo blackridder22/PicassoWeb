@@ -1,6 +1,6 @@
 {
   "name": "picassoweb",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "PicassoWeb — MCP server that turns any website into a faithful replication kit: design tokens, real assets, animations, layout trees, section clones, screenshots, and pixel-diff verification.",
   "type": "module",
   "bin": {
@@ -9,6 +9,9 @@
   },
   "files": [
     "dist",
+    "docs/guide/*.md",
+    "docs/llms.txt",
+    "skills/picassoweb/SKILL.md",
     "README.md",
     "LICENSE"
   ],
@@ -29,10 +32,11 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "docs:build": "node scripts/build-docs.mjs",
+    "ai:build": "node --import tsx scripts/build-ai-assets.ts",
+    "docs:build": "npm run ai:build && node scripts/build-docs.mjs",
     "docs:check": "npm run docs:build && node scripts/check-docs.mjs",
     "postinstall": "playwright install chromium",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run ai:build && npm run build"
   },
   "keywords": [
     "mcp",

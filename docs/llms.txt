@@ -1,27 +1,25 @@
 # PicassoWeb MCP
 
-> PicassoWeb is an MCP server that turns rendered websites into structured replication evidence: computed design systems, layouts, assets, responsive behavior, interactions, motion, screenshots, section clones, and visual diffs.
+> PicassoWeb v0.10.1 turns rendered websites into structured replication evidence through a focused MCP tool surface backed internally by Playwright.
 
-Use the documentation links below for installation, tool selection, replication workflows, and operating boundaries. Markdown pages are the canonical documentation source and are also rendered as human-readable HTML at the same path with `.html`.
+Use the generated tool reference for current routing, profiles, cost, session, and filesystem behavior. Agents call PicassoWeb tools; they do not operate its internal browser directly.
 
 ## Documentation
 
-- [Project overview](https://blackridder22.github.io/PicassoWeb/index.md): Product summary, fastest installation path, and documentation map.
-- [Documentation introduction](https://blackridder22.github.io/PicassoWeb/guide/index.md): Capabilities, first-tool guidance, and the recommended evidence loop.
-- [Quick start](https://blackridder22.github.io/PicassoWeb/guide/quickstart.md): Node requirements, npx configuration, first capture, and source installation.
-- [Tool reference](https://blackridder22.github.io/PicassoWeb/guide/tools.md): Every MCP tool, its purpose, outputs, and filesystem behavior.
-- [Replication workflows](https://blackridder22.github.io/PicassoWeb/guide/workflows.md): Complete-page, component, responsive, interaction, motion, multi-page, and comparison workflows.
-- [Security and limitations](https://blackridder22.github.io/PicassoWeb/guide/security.md): Network safeguards, local-target access, file writes, copyright, and practical limits.
+- [Project overview](https://blackridder22.github.io/PicassoWeb/index.md): Product summary and documentation map.
+- [Quick start](https://blackridder22.github.io/PicassoWeb/guide/quickstart.md): Installation, MCP configuration, and tool-profile selection.
+- [Tool reference](https://blackridder22.github.io/PicassoWeb/guide/tools.md): Generated catalog for all tools, routing rules, profiles, cost, and file behavior.
+- [Replication workflows](https://blackridder22.github.io/PicassoWeb/guide/workflows.md): Complete-page, component, responsive, motion, multi-page, and verification workflows.
+- [Security and limitations](https://blackridder22.github.io/PicassoWeb/guide/security.md): Network safeguards, local access, file writes, and operating limits.
 
-## Repository sources
+## Agent resources
 
-- [README on raw GitHub](https://raw.githubusercontent.com/blackridder22/PicassoWeb/main/README.md): Repository overview and development instructions.
-- [Quick start on raw GitHub](https://raw.githubusercontent.com/blackridder22/PicassoWeb/main/docs/guide/quickstart.md): Direct raw source for client setup.
-- [Tool reference on raw GitHub](https://raw.githubusercontent.com/blackridder22/PicassoWeb/main/docs/guide/tools.md): Direct raw source for the MCP tool catalog.
-- [Workflows on raw GitHub](https://raw.githubusercontent.com/blackridder22/PicassoWeb/main/docs/guide/workflows.md): Direct raw source for replication procedures.
-- [Security on raw GitHub](https://raw.githubusercontent.com/blackridder22/PicassoWeb/main/docs/guide/security.md): Direct raw source for operating boundaries.
+- [PicassoWeb skill](https://raw.githubusercontent.com/blackridder22/PicassoWeb/main/skills/picassoweb/SKILL.md): Version-matched tool routing and sequencing instructions.
+- [Raw tool reference](https://raw.githubusercontent.com/blackridder22/PicassoWeb/main/docs/guide/tools.md): Direct Markdown source for agent retrieval.
+- [Raw workflows](https://raw.githubusercontent.com/blackridder22/PicassoWeb/main/docs/guide/workflows.md): Direct Markdown source for replication procedures.
+- [Raw security guide](https://raw.githubusercontent.com/blackridder22/PicassoWeb/main/docs/guide/security.md): Direct Markdown source for operating boundaries.
 
 ## Optional
 
-- [GitHub repository](https://github.com/blackridder22/PicassoWeb): Source code, issues, releases, and contribution history.
-- [npm package](https://www.npmjs.com/package/picassoweb): Published package information.
+- [GitHub repository](https://github.com/blackridder22/PicassoWeb): Source, issues, releases, and contribution history.
+- [npm package](https://www.npmjs.com/package/picassoweb): Published package and installation metadata.

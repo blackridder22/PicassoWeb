@@ -43,14 +43,24 @@ for (const markdown of files.filter((file) => file.includes("/guide/") && extnam
   const html = markdown.replace(/\.md$/, ".html");
   try {
     await access(html);
+    const [markdownSource, htmlSource] = await Promise.all([readFile(markdown, "utf8"), readFile(html, "utf8")]);
+    if (/^\|.+\|\n\|(?:\s*:?-{3,}:?\s*\|)+$/m.test(markdownSource) && !htmlSource.includes("<table>")) {
+      errors.push(`${html}: Markdown table was not rendered as HTML`);
+    }
   } catch {
     errors.push(`${markdown}: missing generated HTML counterpart`);
   }
 }
 
 const llms = await readFile(join(siteRoot, "llms.txt"), "utf8");
-if (!/^# PicassoWeb MCP$/m.test(llms)) errors.push("docs/llms.txt: missing project H1");
-if (!/^> .+$/m.test(llms)) errors.push("docs/llms.txt: missing project summary blockquote");
+if (!llms.startsWith("# PicassoWeb MCP\n\n> ")) errors.push("docs/llms.txt: must start with project H1 and summary blockquote");
+if ((llms.match(/^# /gm) ?? []).length !== 1) errors.push("docs/llms.txt: must contain exactly one H1");
+for (const section of llms.split(/^## /m).slice(1)) {
+  const entries = section.split("\n").slice(1).filter((line) => line.trim());
+  if (entries.some((line) => !/^- \[[^\]]+\]\(https?:\/\/[^)]+\)(?:: .+)?$/.test(line))) {
+    errors.push("docs/llms.txt: H2 sections must contain only Markdown link lists");
+  }
+}
 if (!llms.includes("raw.githubusercontent.com/blackridder22/PicassoWeb/main/")) {
   errors.push("docs/llms.txt: missing raw GitHub source links");
 }

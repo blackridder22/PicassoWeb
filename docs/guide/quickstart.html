@@ -30,7 +30,7 @@
 
     <div class="docs-layout">
       <aside class="docs-sidebar" id="docs-sidebar">
-        <p>Manual / v0.10.0</p>
+        <p>Manual / v0.10.1</p>
         <nav aria-label="Documentation"><a href="index.html"><span>01</span>Introduction</a>
 <a href="quickstart.html" aria-current="page"><span>02</span>Quick start</a>
 <a href="tools.html"><span>03</span>Tool reference</a>
@@ -72,6 +72,17 @@
   }
 }</code></pre></div>
 <p>Restart or reload the client after saving its configuration. The client should expose the PicassoWeb tools after the server starts.</p>
+<h2 id="choose-the-agent-tool-surface">Choose the agent tool surface</h2>
+<p>The default <code>full</code> profile keeps all 14 tools available for backward compatibility. For routine agent work, add <code>--tools workflow</code> to expose the nine low-overlap, intent-level tools:</p>
+<div class="docs-code"><div class="docs-code-bar"><span>json</span><button type="button" data-copy-code>Copy</button></div><pre><code>{
+  &quot;mcpServers&quot;: {
+    &quot;picassoweb&quot;: {
+      &quot;command&quot;: &quot;npx&quot;,
+      &quot;args&quot;: [&quot;-y&quot;, &quot;picassoweb&quot;, &quot;--tools&quot;, &quot;workflow&quot;]
+    }
+  }
+}</code></pre></div>
+<p>You can instead set <code>PICASSOWEB_TOOLS</code> to <code>workflow</code> or <code>full</code>. Profiles change only the advertised tool list; browser evidence and Playwright behavior stay the same.</p>
 <h2 id="use-an-existing-chromium-installation">Use an existing Chromium installation</h2>
 <p>Set <code>CHROME_EXECUTABLE_PATH</code> when Chromium or Chrome is already available locally:</p>
 <div class="docs-code"><div class="docs-code-bar"><span>json</span><button type="button" data-copy-code>Copy</button></div><pre><code>{
@@ -133,6 +144,7 @@ npm run build</code></pre></div>
         <p>On this page</p>
         <nav><a href="#requirements" data-toc-link>Requirements</a>
 <a href="#add-picassoweb-to-your-client" data-toc-link>Add PicassoWeb to your client</a>
+<a href="#choose-the-agent-tool-surface" data-toc-link>Choose the agent tool surface</a>
 <a href="#use-an-existing-chromium-installation" data-toc-link>Use an existing Chromium installation</a>
 <a href="#make-the-first-capture" data-toc-link>Make the first capture</a>
 <a href="#install-from-source" data-toc-link>Install from source</a>

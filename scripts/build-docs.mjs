@@ -33,6 +33,9 @@ const pages = [
   },
 ];
 
+const packageMetadata = JSON.parse(await readFile("package.json", "utf8"));
+if (typeof packageMetadata.version !== "string") throw new Error("package.json is missing a version");
+
 const htmlEscape = (value) =>
   value
     .replaceAll("&", "&amp;")
@@ -67,6 +70,30 @@ function renderInline(value) {
   rendered = rendered.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   rendered = rendered.replace(/\u0000CODE(\d+)\u0000/g, (_, index) => code[Number(index)]);
   return rendered;
+}
+
+function tableCells(line) {
+  const source = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  const cells = [];
+  let cell = "";
+  for (let index = 0; index < source.length; index += 1) {
+    if (source[index] === "\\" && source[index + 1] === "|") {
+      cell += "|";
+      index += 1;
+    } else if (source[index] === "|") {
+      cells.push(cell.trim());
+      cell = "";
+    } else {
+      cell += source[index];
+    }
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+function isTableSeparator(line) {
+  const cells = tableCells(line);
+  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
 }
 
 function metadata(markdown) {
@@ -112,7 +139,8 @@ function renderMarkdown(markdown) {
     list = null;
   };
 
-  for (const line of lines) {
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
     const fence = /^```([\w-]*)\s*$/.exec(line);
     if (fence) {
       closeParagraph();
@@ -140,6 +168,29 @@ function renderMarkdown(markdown) {
 
     if (!skippedSummary && /^>\s+/.test(line)) {
       skippedSummary = true;
+      continue;
+    }
+
+    const nextLine = lines[lineIndex + 1];
+    if (line.trim().startsWith("|") && nextLine && isTableSeparator(nextLine)) {
+      closeParagraph();
+      closeList();
+      const headers = tableCells(line);
+      const rows = [];
+      let rowIndex = lineIndex + 2;
+      while (rowIndex < lines.length && lines[rowIndex].trim().startsWith("|")) {
+        rows.push(tableCells(lines[rowIndex]));
+        rowIndex += 1;
+      }
+      output.push(
+        `<div class="docs-table-wrap"><table><thead><tr>${headers.map((cell) => `<th scope="col">${renderInline(cell)}</th>`).join("")}</tr></thead><tbody>${rows
+          .map(
+            (row) =>
+              `<tr>${headers.map((_, cellIndex) => `<td>${renderInline(row[cellIndex] ?? "")}</td>`).join("")}</tr>`,
+          )
+          .join("")}</tbody></table></div>`,
+      );
+      lineIndex = rowIndex - 1;
       continue;
     }
 
@@ -246,7 +297,7 @@ function pageTemplate(page, markdown, index) {
 
     <div class="docs-layout">
       <aside class="docs-sidebar" id="docs-sidebar">
-        <p>Manual / v0.10.0</p>
+        <p>Manual / v${htmlEscape(packageMetadata.version)}</p>
         <nav aria-label="Documentation">${navigation}</nav>
         <div class="docs-sidebar-agent">
           <span>For agents</span>

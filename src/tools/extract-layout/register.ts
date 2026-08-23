@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
 import type { LayoutOptions } from "./run.js";
 import type { LayoutExtraction } from "./types.js";
+import { toolContract } from "../../tool-contract.js";
 import { errorResult, navigationFields, textResult, viewportFields } from "../shared/server-utils.js";
 
 export function registerExtractLayout(
@@ -11,9 +12,7 @@ export function registerExtractLayout(
   server.registerTool(
     "extract_layout",
     {
-      title: "Extract website layout tree",
-      description:
-        "Return a breadth-first layout tree with section labels, scroll containers, sticky/fixed positioning, stacking contexts, clipped rectangles, and grid/flex item detail.",
+      ...toolContract("extract_layout"),
       inputSchema: {
         url: z.url().describe("Absolute http:// or https:// URL to analyze."),
         rootSelector: z.string().min(1).max(1_000).default("body").describe("Selector for the subtree root."),
@@ -22,12 +21,11 @@ export function registerExtractLayout(
         ...viewportFields,
         ...navigationFields,
       },
-      outputSchema: { result: z.unknown() },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async (input) => {
       try {
-        return textResult(await analyzer.extractLayout({
+        return textResult("extract_layout", await analyzer.extractLayout({
           url: input.url,
           rootSelector: input.rootSelector,
           maxDepth: input.maxDepth,

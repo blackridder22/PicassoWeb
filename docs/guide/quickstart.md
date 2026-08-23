@@ -27,6 +27,23 @@ Add this server configuration to your MCP client:
 
 Restart or reload the client after saving its configuration. The client should expose the PicassoWeb tools after the server starts.
 
+## Choose the agent tool surface
+
+The default `full` profile keeps all 14 tools available for backward compatibility. For routine agent work, add `--tools workflow` to expose the nine low-overlap, intent-level tools:
+
+```json
+{
+  "mcpServers": {
+    "picassoweb": {
+      "command": "npx",
+      "args": ["-y", "picassoweb", "--tools", "workflow"]
+    }
+  }
+}
+```
+
+You can instead set `PICASSOWEB_TOOLS` to `workflow` or `full`. Profiles change only the advertised tool list; browser evidence and Playwright behavior stay the same.
+
 ## Use an existing Chromium installation
 
 Set `CHROME_EXECUTABLE_PATH` when Chromium or Chrome is already available locally:

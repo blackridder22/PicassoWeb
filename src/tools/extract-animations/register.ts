@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
 import type { AnimationOptions } from "./run.js";
 import type { AnimationExtraction } from "./types.js";
+import { toolContract } from "../../tool-contract.js";
 import { errorResult, navigationFields, textResult, viewportFields } from "../shared/server-utils.js";
 
 export function registerExtractAnimations(
@@ -11,9 +12,7 @@ export function registerExtractAnimations(
   server.registerTool(
     "extract_animations",
     {
-      title: "Extract website animations",
-      description:
-        "Return a replication-ready static motion census: joined @keyframes, numeric CSS timings, a one-shot Web Animations inventory, optional hover/focus transition targets, scroll-timeline detail, and generated CSS.",
+      ...toolContract("extract_animations"),
       inputSchema: {
         url: z.url().describe("Absolute http:// or https:// URL to analyze."),
         maxElements: z.number().int().min(100).max(10_000).default(2_500).describe("Maximum DOM elements to scan for motion styles."),
@@ -24,12 +23,11 @@ export function registerExtractAnimations(
         ...viewportFields,
         ...navigationFields,
       },
-      outputSchema: { result: z.unknown() },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async (input) => {
       try {
-        return textResult(await analyzer.extractAnimations({
+        return textResult("extract_animations", await analyzer.extractAnimations({
           url: input.url,
           maxElements: input.maxElements,
           includeScrollEffects: input.includeScrollEffects,

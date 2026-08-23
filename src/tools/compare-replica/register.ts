@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod/v4";
 import type { CompareOptions } from "./run.js";
 import type { CompareResult } from "./types.js";
+import { toolContract } from "../../tool-contract.js";
 import { errorResult, imageResult, navigationFields, textResult, viewportFields } from "../shared/server-utils.js";
 
 export function registerCompareReplica(
@@ -11,9 +12,7 @@ export function registerCompareReplica(
   server.registerTool(
     "compare_replica",
     {
-      title: "Compare replica against original",
-      description:
-        "Deterministically capture an original and replica, run an anti-aliasing-tolerant perceptual diff, attribute worst regions to elements and style deltas, or self-check a page's noise floor.",
+      ...toolContract("compare_replica"),
       inputSchema: {
         originalUrl: z.url().describe("Absolute http:// or https:// URL of the original website."),
         replicaUrl: z.string().min(1).max(2_000).optional().describe("URL of the replica. Provide this or replicaPath."),
@@ -30,7 +29,6 @@ export function registerCompareReplica(
         ...viewportFields,
         ...navigationFields,
       },
-      outputSchema: { result: z.unknown() },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async (input) => {
@@ -58,9 +56,9 @@ export function registerCompareReplica(
         });
         if (result.diffImage) {
           const { diffImage, ...rest } = result;
-          return imageResult(rest, [diffImage]);
+          return imageResult("compare_replica", rest, [diffImage]);
         }
-        return textResult(result);
+        return textResult("compare_replica", result);
       } catch (error) {
         return errorResult(error);
       }

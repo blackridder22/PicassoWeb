@@ -38,7 +38,7 @@ JavaScript-rendered pages are supported. By default, the analyzer also scrolls t
 | `capture_motion` | Capture how the page actually moves: a frame-strip of screenshots sampled over time after load, scroll, hover, or click, the Web Animations API inventory (`element.animate` / CSS animation / transition keyframes, timing, easing, play state), and per-frame numeric transform/opacity curves for animated elements. Catches JS-driven motion (GSAP, Framer Motion) that a static extraction cannot see. |
 | `crawl_site` | Crawl same-origin pages breadth-first and merge each page's design analysis into a site-wide design system: colors, fonts, and CSS variables shared across pages versus unique to one page, plus a page inventory with section outlines. With `outputDir`, writes per-page JSON + screenshots and a `SITE.md` naming the pages worth replicating individually. |
 
-All tools return JSON text and MCP structured content. `capture_screenshot`, `clone_section`, `create_replication_kit`, `compare_replica`, `capture_interactions`, and `capture_motion` additionally return image content blocks (screenshots, frame strips, or visual diffs).
+All tools return the complete JSON result first for compatibility, plus typed MCP structured content with `result` and `guidance` (`nextTools`, warnings, cost, file behavior, and session policy). `capture_screenshot`, `clone_section`, `create_replication_kit`, `compare_replica`, `capture_interactions`, and `capture_motion` additionally return image content blocks.
 
 ### Session reuse
 
@@ -62,6 +62,25 @@ Requirements: Node.js 20 or newer. Add PicassoWeb to your MCP client configurati
   }
 }
 ```
+
+### AI tool profiles
+
+`full` remains the default and advertises all 14 tools. Use the focused `workflow` profile to advertise only the nine intent-level tools and reduce overlap for agents:
+
+```json
+{
+  "mcpServers": {
+    "picassoweb": {
+      "command": "npx",
+      "args": ["-y", "picassoweb", "--tools", "workflow"]
+    }
+  }
+}
+```
+
+`PICASSOWEB_TOOLS=workflow` is equivalent. Both profiles receive workflow routing through MCP server instructions, decision-first tool descriptions, typed output schemas, and machine-readable cost/session metadata.
+
+The same canonical catalog generates the [AI tool reference](docs/guide/tools.md), [llms.txt](docs/llms.txt), and packaged [PicassoWeb skill](skills/picassoweb/SKILL.md), so agent guidance stays version-matched with the server.
 
 The first run downloads the package and a Chromium build (~130 MB, cached after that). If Chromium is already installed, point the server at it instead:
 
